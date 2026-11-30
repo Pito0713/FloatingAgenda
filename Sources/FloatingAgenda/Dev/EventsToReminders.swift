@@ -13,6 +13,7 @@ enum EventsToReminders {
             let result = try await sync.run(dryRun: dryRun)
             let verb = dryRun ? "將建立" : "已建立"
             print("\(verb) \(result.created.count) 筆提醒到「\(result.listTitle)」，略過已轉過的 \(result.skipped) 筆")
+            if result.removed > 0 { print("覆蓋刪除 \(result.removed) 筆") }
             for draft in result.created {
                 let due = draft.due.hour == nil
                     ? "整天"

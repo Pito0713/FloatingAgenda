@@ -51,6 +51,10 @@ final class AgendaStore {
     @ObservationIgnored private var eventSyncInFlight = false
     /// 最後一次行程轉提醒失敗的訊息，選單列開關底下顯示；成功就清掉
     private(set) var eventSyncError: String?
+    /// 手動轉換的結果（「已建立 N 筆…」），選單列按鈕底下顯示
+    private(set) var eventSyncNotice: String?
+    /// 手動轉換跑的期間按鈕要停用
+    private(set) var eventSyncRunning = false
 
     /// 顯示為已勾選的提醒。涵蓋兩個階段：緩衝期內（尚未寫入、可取消），
     /// 以及寫入成功後等待 refresh 把該列移除的短暫期間（已無法取消）。
@@ -156,6 +160,31 @@ final class AgendaStore {
                 _ = try await sync.run(now: now, dryRun: false)
                 self?.settings.lastEventsToRemindersDay = EventReminderSync.dayStamp(for: now, calendar: calendar)
                 self?.eventSyncError = nil
+            } catch {
+                self?.eventSyncError = "行程轉提醒失敗：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// 選單列「立即轉換（覆蓋）」：不看開關、時間與今天轉過沒，
+    /// 刪掉今天轉過的提醒後全部重建。成功也記今天的日期，8:30 的自動轉換就不會再跑一次
+    func convertEventsToRemindersNow(now: Date = Date()) {
+        guard !eventSyncInFlight else { return }
+        let calendar = Formatting.calendar
+        eventSyncInFlight = true
+        eventSyncRunning = true
+        eventSyncNotice = nil
+        let sync = EventKitEventReminderSync(store: store, settings: settings)
+        Task { @MainActor [weak self] in
+            defer {
+                self?.eventSyncInFlight = false
+                self?.eventSyncRunning = false
+            }
+            do {
+                let result = try await sync.run(now: now, dryRun: false, overwrite: true)
+                self?.settings.lastEventsToRemindersDay = EventReminderSync.dayStamp(for: now, calendar: calendar)
+                self?.eventSyncError = nil
+                self?.eventSyncNotice = "已覆蓋 \(result.removed) 筆、建立 \(result.created.count) 筆提醒"
             } catch {
                 self?.eventSyncError = "行程轉提醒失敗：\(error.localizedDescription)"
             }

@@ -104,7 +104,20 @@ struct MenuBarView: View {
             ))
             .toggleStyle(.checkbox)
             .controlSize(.small)
-            .help("每天早上 8:30（那時沒開機就在之後第一次開機）把今天還沒結束的行程建成「\(EventReminderSync.listTitle)」清單裡的提醒")
+            .help("每天早上 8:30（那時沒開機就在之後第一次開機）把今天的行程（含已結束的）建成「\(EventReminderSync.listTitle)」清單裡的提醒")
+
+            Button(store.eventSyncRunning ? "轉換中…" : "立即轉換今天的行程（覆蓋）…") {
+                confirmConvertNow()
+            }
+            .controlSize(.small)
+            .disabled(store.eventSyncRunning)
+            .help("刪掉「\(EventReminderSync.listTitle)」清單裡今天轉過的提醒（含已完成或改過的），重新從今天的行程建立")
+
+            if let notice = store.eventSyncNotice {
+                Text(notice)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
 
             if let error = store.eventSyncError {
                 Text(error)
@@ -297,6 +310,18 @@ struct MenuBarView: View {
                           items: reminderLists,
                           setHidden: { store.setReminderListHidden($0, $1) })
         }
+    }
+
+    /// 覆蓋會刪掉使用者可能已經勾掉或改過的提醒，先確認
+    private func confirmConvertNow() {
+        let alert = NSAlert()
+        alert.messageText = "立即轉換今天的行程？"
+        alert.informativeText = "「\(EventReminderSync.listTitle)」清單裡今天已經轉過的提醒會被覆蓋：已完成或改過的會被刪掉，再從今天的所有行程（含已結束的）重新建立。其他天的提醒與你自己建的提醒不受影響。"
+        alert.addButton(withTitle: "覆蓋並轉換")
+        alert.addButton(withTitle: "取消")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        store.convertEventsToRemindersNow()
     }
 
     private var opacityRow: some View {

@@ -12,7 +12,7 @@ final class EventReminderSyncTests: XCTestCase {
     // MARK: - 要轉哪些
 
     @MainActor
-    func testOnlyTodaysUnfinishedEventsAreConverted() {
+    func testAllTodaysEventsAreConvertedIncludingFinished() {
         let events = [
             Fixture.event("已結束", start: Fixture.date(2026, 11, 6, 8, 30),
                           end: Fixture.date(2026, 11, 6, 9, 0)),
@@ -27,7 +27,7 @@ final class EventReminderSyncTests: XCTestCase {
         ]
         let titles = EventReminderSync.drafts(for: events, now: now, existingKeys: [],
                                               calendar: calendar).map(\.title)
-        XCTAssertEqual(titles, ["進行中", "下午"])
+        XCTAssertEqual(titles, ["已結束", "進行中", "下午"])
     }
 
     @MainActor
@@ -112,5 +112,28 @@ final class EventReminderSyncTests: XCTestCase {
         XCTAssertNil(settings.lastEventsToRemindersDay)
         settings.lastEventsToRemindersDay = "2026-11-06"
         XCTAssertEqual(settings.lastEventsToRemindersDay, "2026-11-06")
+    }
+
+    // MARK: - 手動覆蓋
+
+    @MainActor
+    func testOverwriteReplacesOnlyTodaysConvertedReminders() throws {
+        let event = Fixture.event("開會", start: Fixture.date(2026, 11, 6, 14, 0),
+                                  end: Fixture.date(2026, 11, 6, 15, 0))
+        let todayKey = try XCTUnwrap(EventReminderSync.key(for: event))
+        let eligible: Set<URL> = [todayKey]
+        let today = calendar.dateComponents([.year, .month, .day, .hour], from: Fixture.date(2026, 11, 6, 9, 0))
+        let yesterday = calendar.dateComponents([.year, .month, .day], from: Fixture.date(2026, 11, 5))
+        let staleKey = URL(string: "floatingagenda://event?id=moved")!
+
+        func replace(_ key: URL?, _ due: DateComponents?) -> Bool {
+            EventReminderSync.shouldReplace(key: key, due: due, eligibleKeys: eligible,
+                                            now: now, calendar: calendar)
+        }
+        XCTAssertTrue(replace(todayKey, nil), "今天要轉的行程")
+        XCTAssertTrue(replace(staleKey, today), "今天轉過、行程後來改掉的")
+        XCTAssertFalse(replace(staleKey, yesterday), "其他天轉的不動")
+        XCTAssertFalse(replace(nil, today), "使用者自己建的不動")
+        XCTAssertFalse(replace(URL(string: "https://example.com")!, today), "別的 url 不動")
     }
 }
