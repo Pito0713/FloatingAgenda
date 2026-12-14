@@ -53,6 +53,7 @@ SwiftUI ＋ AppKit 的 `NSPanel`（floating level）做一般 App，所以能真
 - 顯示懸浮窗開關、顯示模式（完整／收合／角色）、透明度滑桿
 - 顯示專案待辦、顯示排程、顯示對話泡泡
 - 每天把行程轉成提醒（預設關閉），見下方「行程轉提醒」
+- 每天把行程複製到 Google 行事曆（預設關閉），見下方「複製行程到 Google 行事曆」
 - 排程點擊動作：替每個排程選一個點了要執行的檔案；取消勾選的排程不顯示在卡片上
 - 快速啟動：常用工具點名稱就執行。「＋ 新增…」選檔案加入（.command 在終端機視窗執行，其他規則同排程點擊動作），× 移除
 - 角色皮膚選擇、打開皮膚資料夾
@@ -96,9 +97,10 @@ UserDefaults 也會換一個 domain（面板位置、透明度、篩選設定回
 要事後調整：**系統設定 → 隱私權與安全性 → 行事曆／提醒事項**。
 改完不必重開 App，卡片最多 3 秒就會自己載入資料。
 
-整個 App 只有兩個會寫入的動作：**你自己點圓圈勾選提醒**，以及你打開「每天把行程轉成提醒」後
+整個 App 只有三個會寫入的動作：**你自己點圓圈勾選提醒**、你打開「每天把行程轉成提醒」後
 建立的提醒（只新增、不修改或刪除任何既有資料；唯一例外是你按「立即轉換今天的行程（覆蓋）」並確認後，
-會刪掉「行程」清單裡今天轉過的提醒再重建）。行事曆一律唯讀。
+會刪掉「行程」清單裡今天轉過的提醒再重建），以及你選了「每天複製行程到」之後，在那個行事曆裡
+新增、更新、刪除**自己複製過去的**今天的複本。其他行程一律唯讀。
 
 ## 行程轉提醒（可選）
 
@@ -120,6 +122,21 @@ UserDefaults 也會換一個 domain（面板位置、透明度、篩選設定回
   全部重建。其他天轉的提醒與自己建的提醒不動。成功也算今天轉過，8:30 不會再自動轉一次
 - 想從命令列手動跑一次：`FloatingAgenda --events-to-reminders`（加 `--dry-run` 只列出不寫入）。
   從 `build/` 或 `.build/` 直接執行時讀不到 App 的 UserDefaults，不會套用隱藏的行事曆
+
+## 複製行程到 Google 行事曆（可選）
+
+先在 **系統設定 → 網際網路帳號** 加入 Google 帳號並打開「行事曆」，Google 行事曆就會出現在 EventKit 裡。
+選單列「每天複製行程到」選一個行事曆後，每天把今天的行程複製過去，經 CalDAV 同步到 Google。不用 Google API。
+
+- **每天早上 8:30 跑一次**，時間規則同行程轉提醒；換目標行事曆會重算，選好後已過 8:30 就立刻跑
+- **立即複製今天的行程**：不看時間與今天跑過沒，馬上對齊一次（只動自己的複本，不需要確認）
+- **對齊、不只新增**：複本備註最後一行有 `[floatingagenda-copy:<行程 id>]`。每次把目標行事曆裡
+  今天、帶標記的複本對齊來源：缺的建、標題／時間／地點／備註變了的改、來源沒了或改到別天的刪
+- 來源是選單列沒隱藏的行事曆，**排除目標帳號裡的行事曆**（本來就在 Google 上）與本身就是複本的行程。
+  其他 Google 帳號的行事曆會被複製
+- 沒帶標記的行程（你自己在 Google 建的）一律不碰；選「不複製」就關閉
+- 想從命令列手動跑一次：`FloatingAgenda --copy-events`（加 `--dry-run` 只列出不寫入）。
+  從 `build/` 或 `.build/` 直接執行時讀不到 App 的 UserDefaults，會回報「還沒選要複製到哪個行事曆」
 
 ## 專案進度（可選）
 
@@ -358,7 +375,7 @@ FloatingAgenda/
 
 | 檔案 | 職責 |
 |------|------|
-| `Entry.swift` | `@main`。先看 `--dump` / `--snapshot` / `--events-to-reminders` / `--help`，都沒有才啟動 App |
+| `Entry.swift` | `@main`。先看 `--dump` / `--snapshot` / `--events-to-reminders` / `--copy-events` / `--help`，都沒有才啟動 App |
 | `FloatingAgendaApp.swift` | SwiftUI `App` ＋ `MenuBarExtra` |
 | `AppDelegate.swift` | 建立 `PanelController`、依設定決定是否顯示、啟動各個 store |
 | **Panel/** | |
@@ -370,6 +387,7 @@ FloatingAgenda/
 | `AgendaStore.swift` | EventKit 權限與讀取、變更監聽、篩選、開啟原生 App、勾選完成的漏斗 |
 | `ReminderWriter.swift` | 勾選寫入的 protocol 與 production 實作 |
 | `EventReminderSync.swift` | 行程轉提醒：要轉哪些、一天一次的判斷（純函式）與 EventKit 寫入 |
+| `EventCopySync.swift` | 複製行程到另一個行事曆：標記、對齊計畫（純函式）與 EventKit 寫入 |
 | `Models.swift` | `EventItem` / `ReminderItem` / `CalendarInfo` / `SectionState` 等值型別 |
 | `AppSettings.swift` | UserDefaults 包裝與舊設定遷移 |
 | `SessionParser.swift` | `latest.md` → `ProjectItem`，純函式 |
@@ -403,11 +421,13 @@ FloatingAgenda/
 | **Dev/** | |
 | `DevDump.swift` / `DevSnapshot.swift` / `MockData.swift` | `--dump`、`--snapshot` 與假資料 |
 | `EventsToReminders.swift` | `--events-to-reminders`，手動跑一次行程轉提醒 |
+| `CopyEvents.swift` | `--copy-events`，手動跑一次複製行程 |
 
 ## 版本紀錄
 
 | 版本 | 日期 | 里程碑 | 變更摘要 |
 |------|------|--------|---------|
+| 0.16.0 | 2026-12-14 | 複製行程到 Google | 選單列新增「每天複製行程到 [行事曆]」（預設不複製，使用者要求）：每天 8:30 後一次（`EventCopySync.shouldAutoRun`，記 `lastEventCopyDay`）把今天的行程複製到選定的可寫入行事曆（通常是經網際網路帳號加入的 Google），另有「立即複製今天的行程」。複本備註帶 `[floatingagenda-copy:<EventItem.id>]`，`EventCopySync.plan` 對齊今天的複本（新增／更新／刪除，同 key 多筆只留一筆）；來源排除目標帳號的行事曆與複本本身。新增 `--copy-events [--dry-run]`。App 新增第三條寫入路徑（只動自己的複本）。測試 411 → 416 |
 | 0.15.0 | 2026-11-30 | 手動覆蓋轉換 | 選單列新增「立即轉換今天的行程（覆蓋）…」（使用者要求）：NSAlert 確認後 `EventKitEventReminderSync.run(overwrite: true)` 刪掉今天轉過的提醒（`EventReminderSync.shouldReplace`：本 App 的 url，且 key 是今天的行程或到期日在今天）再全部重建，成功也記 `lastEventsToRemindersDay`。另外要轉的行程改成今天的全部行程，已結束的也照轉（自動與手動都適用，使用者要求）。App 的提醒寫入路徑多了刪除（只限「行程」清單裡今天轉出來的）。測試 410 → 411 |
 | 0.14.2 | 2026-11-23 | 行程轉提醒定時 | 「每天把行程轉成提醒」改成每天早上 8:30 才轉（使用者要求）：`EventReminderSync.shouldAutoRun` 多一個時間門檻（`runHour`/`runMinute`），60 秒定時重讀讓它在 8:30 後一分鐘內觸發，8:30 時沒開機或在睡眠就在之後第一次 refresh 補轉；過午夜不再立刻轉。選單 tooltip 與 README 說明同步。測試 409 → 410 |
 | 0.14.1 | 2026-11-11 | 卡住判定 | 「卡住的點」第一個子句明講沒有卡點（例如「無技術卡點。push 前三件待使用者決定」）時不再當成卡住，卡片不再誤標 ⚠️、也不會被排到最前面；「無法…」開頭仍算卡住。測試 407 → 409 |
