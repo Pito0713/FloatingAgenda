@@ -60,6 +60,8 @@ final class AppSettings {
         static let hiddenScheduleLabels = "hiddenScheduleLabels"
         static let autoEventsToReminders = "autoEventsToReminders"
         static let lastEventsToRemindersDay = "lastEventsToRemindersDay"
+        static let eventCopyTargetCalendarID = "eventCopyTargetCalendarID"
+        static let lastEventCopyDay = "lastEventCopyDay"
     }
 
     private let defaults: any SettingsStore
@@ -166,6 +168,22 @@ final class AppSettings {
     var lastEventsToRemindersDay: String? {
         get { defaults.object(forKey: Key.lastEventsToRemindersDay) as? String }
         set { defaults.set(newValue, forKey: Key.lastEventsToRemindersDay) }
+    }
+
+    /// 每天把今天的行程複製到哪個行事曆（使用者 2026-12-13 要求，通常是 Google 行事曆）。
+    /// nil 就是關閉；會寫入使用者資料，所以預設 nil
+    var eventCopyTargetCalendarID: String? {
+        get { defaults.object(forKey: Key.eventCopyTargetCalendarID) as? String }
+        set {
+            if let newValue { defaults.set(newValue, forKey: Key.eventCopyTargetCalendarID) }
+            else { defaults.removeObject(forKey: Key.eventCopyTargetCalendarID) }
+        }
+    }
+
+    /// 最後一次成功複製的日期（`EventReminderSync.dayStamp`），一天只自動跑一次靠它
+    var lastEventCopyDay: String? {
+        get { defaults.object(forKey: Key.lastEventCopyDay) as? String }
+        set { defaults.set(newValue, forKey: Key.lastEventCopyDay) }
     }
 
     /// 點排程列時要執行的指令，key 是排程的 Label（例如 `local.tw-stock-tracker.update`），

@@ -125,6 +125,8 @@ struct MenuBarView: View {
                     .foregroundStyle(.red)
             }
 
+            copyTargetRow
+
             opacityRow
 
             Divider()
@@ -322,6 +324,52 @@ struct MenuBarView: View {
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         store.convertEventsToRemindersNow()
+    }
+
+    /// 每天把今天的行程複製到另一個行事曆（通常是 Google）。選「不複製」就是關閉
+    @ViewBuilder
+    private var copyTargetRow: some View {
+        let targets = store.copyTargetCalendars
+        let selected = settings.eventCopyTargetCalendarID
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("每天複製行程到")
+                    .font(.system(size: 12))
+                Picker("", selection: Binding<String?>(
+                    get: { selected },
+                    set: { newValue in
+                        settings.eventCopyTargetCalendarID = newValue
+                        // 換目標就重新算「今天跑過沒」，選好立刻檢查一次（未到 8:30 會自己跳過）
+                        settings.lastEventCopyDay = nil
+                        if newValue != nil { store.refresh() }
+                        revision += 1
+                    }
+                )) {
+                    Text("不複製").tag(String?.none)
+                    // 選過的行事曆暫時讀不到（帳號離線）也要留著，否則 Picker 會顯示空白
+                    if let selected, !targets.contains(where: { $0.id == selected }) {
+                        Text("（找不到的行事曆）").tag(String?.some(selected))
+                    }
+                    ForEach(targets) { info in
+                        Text("\(info.title)（\(info.sourceTitle)）").tag(String?.some(info.id))
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+            }
+            .help("每天早上 8:30 把今天的行程複製到選定的行事曆（要先在「系統設定 → 網際網路帳號」加入 Google）。只會新增、更新、刪除自己複製過去的那幾筆")
+
+            if selected != nil {
+                Button("立即複製今天的行程") { store.copyEventsNow(); revision += 1 }
+                    .controlSize(.small)
+            }
+            if let notice = store.copySyncNotice {
+                Text(notice).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            if let error = store.copySyncError {
+                Text(error).font(.system(size: 11)).foregroundStyle(.red)
+            }
+        }
     }
 
     private var opacityRow: some View {

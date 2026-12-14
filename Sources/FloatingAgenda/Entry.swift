@@ -22,6 +22,9 @@ enum Entry {
         case "--events-to-reminders":
             let dryRun = args.contains("--dry-run")
             runDevCommand { await EventsToReminders.run(dryRun: dryRun) }
+        case "--copy-events":
+            let dryRun = args.contains("--dry-run")
+            runDevCommand { await CopyEvents.run(dryRun: dryRun) }
         case "--help", "-h":
             printUsage()
             exit(0)
@@ -52,6 +55,8 @@ enum Entry {
                                       用 mock 資料輸出 <前綴>-light.png 與 <前綴>-dark.png
           FloatingAgenda --events-to-reminders [--dry-run]
                                       把今天的行程轉成「行程」清單裡的提醒（--dry-run 只列出不寫入）
+          FloatingAgenda --copy-events [--dry-run]
+                                      把今天的行程複製到選單列選定的行事曆（--dry-run 只列出不寫入）
           FloatingAgenda --help       顯示本說明
         """)
     }

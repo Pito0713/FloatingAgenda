@@ -9,6 +9,8 @@ import Observation
 ///   （見 `ReminderWriter.swift`）
 /// - `convertEventsToRemindersIfNeeded` 每天一次把今天的行程轉成提醒，實際寫入在
 ///   `EventKitEventReminderSync`；選單列開關預設關閉（見 `EventReminderSync.swift`）
+/// - `copyEventsIfNeeded` 每天一次把今天的行程複製到選定的行事曆（通常是 Google），
+///   實際寫入在 `EventKitEventCopySync`；預設沒選目標（見 `EventCopySync.swift`）
 /// 本型別負責的是**要不要寫、什麼時候寫**的判斷，那些判斷有單元測試保護。
 /// 其餘所有 EventKit 呼叫都是唯讀。動這個檔案之前先讀 `PLAN.md` §8 的紅線。
 @MainActor
@@ -55,6 +57,13 @@ final class AgendaStore {
     private(set) var eventSyncNotice: String?
     /// 手動轉換跑的期間按鈕要停用
     private(set) var eventSyncRunning = false
+    /// 以下是「複製行程到另一個行事曆」的狀態，跟行程轉提醒分開。
+    /// EventKit 寫入是同步呼叫，不需要「執行中」狀態
+    @ObservationIgnored private var copySyncInFlight = false
+    private(set) var copySyncError: String?
+    private(set) var copySyncNotice: String?
+    /// 可以當複製目標的行事曆（可寫入、非生日／訂閱），選單列的下拉選單用
+    private(set) var copyTargetCalendars: [CalendarInfo] = []
 
     /// 顯示為已勾選的提醒。涵蓋兩個階段：緩衝期內（尚未寫入、可取消），
     /// 以及寫入成功後等待 refresh 把該列移除的短暫期間（已無法取消）。
@@ -138,6 +147,44 @@ final class AgendaStore {
         loadReminders(now: now)
         schedulePermissionPollIfNeeded()
         convertEventsToRemindersIfNeeded(now: now)
+        copyEventsIfNeeded(now: now)
+    }
+
+    // MARK: - 複製行程到另一個行事曆
+
+    /// 跟行程轉提醒一樣搭 refresh 的便車，8:30 後一天成功跑一次；失敗不記日期，下一輪重試
+    private func copyEventsIfNeeded(now: Date) {
+        let calendar = Formatting.calendar
+        guard !copySyncInFlight,
+              EventCopySync.shouldAutoRun(targetID: settings.eventCopyTargetCalendarID,
+                                          lastDay: settings.lastEventCopyDay,
+                                          now: now, calendar: calendar),
+              hasFullAccess(to: .event) else { return }
+        runEventCopy(now: now, manual: false)
+    }
+
+    /// 選單列「立即複製」：不看時間與今天跑過沒。只動帶標記的複本，所以不需要確認
+    func copyEventsNow(now: Date = Date()) {
+        guard !copySyncInFlight else { return }
+        runEventCopy(now: now, manual: true)
+    }
+
+    private func runEventCopy(now: Date, manual: Bool) {
+        let calendar = Formatting.calendar
+        copySyncInFlight = true
+        if manual { copySyncNotice = nil }
+        defer { copySyncInFlight = false }
+        do {
+            let result = try EventKitEventCopySync(store: store, settings: settings).run(now: now, dryRun: false)
+            settings.lastEventCopyDay = EventReminderSync.dayStamp(for: now, calendar: calendar)
+            copySyncError = nil
+            if manual {
+                let p = result.plan
+                copySyncNotice = "「\(result.targetTitle)」：新增 \(p.create.count)、更新 \(p.update.count)、刪除 \(p.delete.count) 筆"
+            }
+        } catch {
+            copySyncError = "複製行程失敗：\(error.localizedDescription)"
+        }
     }
 
     // MARK: - 行程轉提醒
@@ -220,6 +267,10 @@ final class AgendaStore {
         // 缺權限時的 3 秒輪詢會一直跑這裡，不擋的話每 3 秒就白重繪一次。
         if newCalendars != calendars { calendars = newCalendars }
         if newReminderLists != reminderLists { reminderLists = newReminderLists }
+        let newTargets = hasFullAccess(to: .event)
+            ? Self.info(for: store.calendars(for: .event).filter(EventCopySync.isWritableTarget), hidden: [])
+            : []
+        if newTargets != copyTargetCalendars { copyTargetCalendars = newTargets }
     }
 
     private static func info(for calendars: [EKCalendar], hidden: Set<String>) -> [CalendarInfo] {
