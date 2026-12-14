@@ -447,7 +447,7 @@ struct MenuBarView: View {
         var id: String { source }
     }
 
-    /// 同名的行事曆（實測有兩個都叫「Family」）必須用 id 當次要排序鍵：
+    /// 同名的行事曆（實測有兩個同名）必須用 id 當次要排序鍵：
     /// `sorted` 在 Swift 沒有穩定性保證，否則每次重讀後兩者可能互換位置，
     /// 使用者就會切到錯的那一個
     private static func byTitleThenID(_ lhs: CalendarInfo, _ rhs: CalendarInfo) -> Bool {

@@ -154,7 +154,7 @@ final class FormattingTests: XCTestCase {
 
     @MainActor
     func testUpcomingEventLabelIsTimeRange() {
-        let event = Fixture.event("煮飯",
+        let event = Fixture.event("修剪盆栽",
                                   start: Fixture.date(2026, 9, 18, 14, 0),
                                   end: Fixture.date(2026, 9, 18, 15, 0))
         XCTAssertEqual(Formatting.eventTimeLabel(for: event, now: now),

@@ -124,7 +124,7 @@ struct ProjectItem: Identifiable, Hashable {
 
 /// 行事曆／提醒清單的顯示資訊（選單列篩選與 --dump 用）
 struct CalendarInfo: Identifiable, Hashable {
-    /// calendarIdentifier——有兩個同名的「Family」，一律用 ID 當 key，不能用名稱
+    /// calendarIdentifier——實測有兩個同名的行事曆，一律用 ID 當 key，不能用名稱
     let id: String
     let title: String
     /// 來源（iCloud、Google 等）

@@ -37,8 +37,8 @@ final class DetailFormattingTests: XCTestCase {
         XCTAssertFalse(Formatting.eventDetail(for: event, now: now).hasSuffix(" · "))
         let titled = EventItem(eventIdentifier: "e", calendarID: "c", title: "e",
                                start: event.start, end: event.end, isAllDay: false,
-                               color: .systemBlue, calendarTitle: "工作")
-        XCTAssertTrue(Formatting.eventDetail(for: titled, now: now).hasSuffix("1 小時 · 工作"))
+                               color: .systemBlue, calendarTitle: "辦公")
+        XCTAssertTrue(Formatting.eventDetail(for: titled, now: now).hasSuffix("1 小時 · 辦公"))
     }
 
     // MARK: - 提醒
