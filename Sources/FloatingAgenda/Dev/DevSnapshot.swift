@@ -171,64 +171,9 @@ enum DevSnapshot {
             guard writePNG(schedulesImage, scale: 2, to: schedulesPath) else { return 1 }
             print("✅ \(schedulesPath)  \(schedulesImage.width)×\(schedulesImage.height)px")
 
-            // 選單列（PLAN §4.5）。delegate 傳 nil → 沒有面板可操作，純渲染
-            let menu = MenuBarView(calendars: MockData.calendars(),
-                                   reminderLists: MockData.reminderLists(),
-                                   delegate: nil,
-                                   scrollable: false)
-                .fixedSize()
-                // 實際 App 的背景由 MenuBarExtra 的系統彈出視窗提供，
-                // snapshot 沒有那層，不補背景的話深色模式的白字會畫在透明底上看不見
-                .background(Color(nsColor: .windowBackgroundColor))
-                .environment(\.colorScheme, item.scheme)
-
-            var menuImage: CGImage?
-            appearance.performAsCurrentDrawingAppearance {
-                let renderer = ImageRenderer(content: menu)
-                renderer.scale = 2
-                menuImage = renderer.cgImage
-            }
-            guard let menuCG = menuImage else {
-                fail("ImageRenderer 產不出 \(item.suffix) 選單圖")
+            guard renderMenuPreviews(prefix: prefix, suffix: item.suffix, appearance: appearance) else {
                 return 1
             }
-            let menuPath = "\(prefix)-menu-\(item.suffix).png"
-            guard writePNG(menuCG, scale: 2, to: menuPath) else { return 1 }
-            print("✅ \(menuPath)  \(menuCG.width)×\(menuCG.height)px")
-
-            // 選單列 ＋ 排程點擊動作。另外輸出一張，上面那張選單圖維持不變
-            let scheduleMenu = MenuBarView(calendars: MockData.calendars(),
-                                           reminderLists: MockData.reminderLists(),
-                                           schedules: MockData.schedules(),
-                                           delegate: nil,
-                                           scrollable: false)
-                .fixedSize()
-                .background(Color(nsColor: .windowBackgroundColor))
-                .environment(\.colorScheme, item.scheme)
-            guard let scheduleMenuImage = render(scheduleMenu, appearance: appearance) else {
-                fail("ImageRenderer 產不出排程點擊動作的選單圖")
-                return 1
-            }
-            let scheduleMenuPath = "\(prefix)-menu-schedules-\(item.suffix).png"
-            guard writePNG(scheduleMenuImage, scale: 2, to: scheduleMenuPath) else { return 1 }
-            print("✅ \(scheduleMenuPath)  \(scheduleMenuImage.width)×\(scheduleMenuImage.height)px")
-
-            // 選單列 ＋ 快速啟動。另外輸出一張，上面兩張選單圖維持不變
-            let quickLaunchMenu = MenuBarView(calendars: MockData.calendars(),
-                                              reminderLists: MockData.reminderLists(),
-                                              snapshotQuickLaunchItems: MockData.quickLaunchItems(),
-                                              delegate: nil,
-                                              scrollable: false)
-                .fixedSize()
-                .background(Color(nsColor: .windowBackgroundColor))
-                .environment(\.colorScheme, item.scheme)
-            guard let quickLaunchMenuImage = render(quickLaunchMenu, appearance: appearance) else {
-                fail("ImageRenderer 產不出快速啟動的選單圖")
-                return 1
-            }
-            let quickLaunchMenuPath = "\(prefix)-menu-quicklaunch-\(item.suffix).png"
-            guard writePNG(quickLaunchMenuImage, scale: 2, to: quickLaunchMenuPath) else { return 1 }
-            print("✅ \(quickLaunchMenuPath)  \(quickLaunchMenuImage.width)×\(quickLaunchMenuImage.height)px")
 
             // 角色模式：四種心情各一張（M9 計畫 §5.7）。
             // 固定在第 0 格，輸出才可重現
@@ -294,6 +239,37 @@ enum DevSnapshot {
         print("✅ \(sheetPath)  \(sheet.width)×\(sheet.height)px")
 
         return 0
+    }
+
+    /// 原生的 Picker、Toggle 和 Menu 在 ImageRenderer 只會畫成佔位符。
+    /// 改用沒有顯示到桌面的 AppKit 視窗繪製，資料一律用 mock。
+    private static func renderMenuPreviews(prefix: String, suffix: String, appearance: NSAppearance) -> Bool {
+        let schedules = ScheduleActionsSection(schedules: MockData.schedules(),
+                                               commands: [:], hiddenLabels: [])
+            .padding(20).frame(width: 480)
+        let views = [
+            ("menu", AnyView(MenuBarView(delegate: nil))),
+            ("menu-quicklaunch", AnyView(MenuBarView(delegate: nil, snapshotQuickLaunchItems: MockData.quickLaunchItems()))),
+            ("settings-schedules", AnyView(schedules))
+        ]
+        for (name, view) in views {
+            let host = NSHostingView(rootView: view.fixedSize().background(Color(nsColor: .windowBackgroundColor)))
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = appearance
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+                fail("無法繪製 \(name)")
+                return false
+            }
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let path = "\(prefix)-\(name)-\(suffix).png"
+            guard let image = bitmap.cgImage,
+                  writePNG(image, scale: window.backingScaleFactor, to: path) else { return false }
+            print("✅ \(path)  \(image.width)×\(image.height)px")
+        }
+        return true
     }
 
     private static func render(_ content: some View, appearance: NSAppearance) -> CGImage? {

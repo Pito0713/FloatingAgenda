@@ -148,7 +148,12 @@ struct PanelRootView: View {
     }
 
     private var visibleProjectsState: SectionState<ProjectItem>? {
-        Self.showsProjects(mode: mode, expanded: isExpanded) ? projects.state : nil
+        guard Self.showsProjects(mode: mode, expanded: isExpanded) else { return nil }
+        // 全部隱藏時不顯示「還沒有任何交接紀錄」。
+        if case .loaded(let items, _) = projects.state, items.isEmpty, !projects.allProjects.isEmpty {
+            return nil
+        }
+        return projects.state
     }
 
     /// 完整模式的專案輪播（使用者 2026-09-29 要求）。
@@ -410,7 +415,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             ?? CharacterAnimation.builtinSkin
     }
 
-    /// 重新掃描皮膚資料夾。啟動時與打開角色選單時呼叫
+    /// 重新掃描皮膚資料夾。啟動時與外觀設定中手動重新掃描時呼叫
     @discardableResult
     func reloadSkins() -> Task<Void, Never> {
         skinGeneration += 1
@@ -674,7 +679,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func observeEscape() {
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.keyCode == 53 else { return event }   // 53 = Esc
-            guard displayMode == .character, isCharacterExpanded else { return event }
+            guard !(event.window is SettingsWindow), !(event.window?.sheetParent is SettingsWindow),
+                  displayMode == .character, isCharacterExpanded else { return event }
             toggleCharacterExpanded()
             return nil
         }

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// `AppSettings` 需要的 UserDefaults 子集。
 ///
@@ -33,6 +34,7 @@ enum DisplayMode: String, CaseIterable {
 /// UserDefaults 包裝（PLAN §5.5）。
 /// 存的是「被隱藏的」ID，之後新增的行事曆才會預設顯示。
 @MainActor
+@Observable
 final class AppSettings {
     static let shared = AppSettings()
 
@@ -53,6 +55,7 @@ final class AppSettings {
         static let characterBottomRightY = "characterBottomRightY"
         static let showBubble = "showBubble"
         static let characterSkinID = "characterSkinID"
+        static let hiddenProjectIDs = "hiddenProjectIDs"
         static let showProjectTicker = "showProjectTicker"
         static let showSchedules = "showSchedules"
         static let scheduleOpenCommands = "scheduleOpenCommands"
@@ -93,8 +96,13 @@ final class AppSettings {
     }
 
     var panelVisible: Bool {
-        get { defaults.bool(forKey: Key.panelVisible) }
-        set { defaults.set(newValue, forKey: Key.panelVisible) }
+        get {
+            access(keyPath: \.panelVisible)
+            return defaults.bool(forKey: Key.panelVisible)
+        }
+        set {
+            withMutation(keyPath: \.panelVisible) { defaults.set(newValue, forKey: Key.panelVisible) }
+        }
     }
 
     /// 收合模式（PLAN §4.10）。預設展開
@@ -135,7 +143,13 @@ final class AppSettings {
         set { defaults.set(newValue.rawValue, forKey: Key.displayMode) }
     }
 
-    /// 完整模式的卡片要不要顯示專案輪播（使用者 2026-09-29 要求）。
+    /// 以專案資料夾名稱識別，標題改名不影響選擇。新專案預設顯示。
+    var hiddenProjectIDs: Set<String> {
+        get { Set(defaults.stringArray(forKey: Key.hiddenProjectIDs) ?? []) }
+        set { defaults.set(newValue.sorted(), forKey: Key.hiddenProjectIDs) }
+    }
+
+    /// 完整模式的卡片要不要顯示專案（使用者 2026-09-29 要求）。
     ///
     /// 預設開：沒有 `~/.agent-sessions` 的人本來就看不到那一塊
     ///（`ProjectsSection` 沒有內容時整塊不存在），不需要再多一道開關才看得到
@@ -216,6 +230,8 @@ final class AppSettings {
     /// 指令不是絕對路徑、型別不對）丟掉，其他項照常可用、順序不變
     var quickLaunchItems: [QuickLaunchItem] {
         get {
+            // 選單與設定視窗同時存在，讓兩者都能觀察這個由 UserDefaults 支援的計算屬性。
+            access(keyPath: \.quickLaunchItems)
             guard let raw = defaults.object(forKey: Key.quickLaunchItems) as? [Any] else { return [] }
             return raw.compactMap { entry in
                 guard let dict = entry as? [String: Any],
@@ -226,8 +242,10 @@ final class AppSettings {
             }
         }
         set {
-            defaults.set(newValue.map { ["name": $0.name, "command": $0.command] as [String: Any] },
-                         forKey: Key.quickLaunchItems)
+            withMutation(keyPath: \.quickLaunchItems) {
+                defaults.set(newValue.map { ["name": $0.name, "command": $0.command] as [String: Any] },
+                             forKey: Key.quickLaunchItems)
+            }
         }
     }
 

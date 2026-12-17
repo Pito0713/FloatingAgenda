@@ -288,6 +288,77 @@ final class ProjectStoreTests: XCTestCase {
         }
     }
 
+    // MARK: - 個別專案顯示
+
+    @MainActor
+    func testToggleByDirectoryKeepsSameNamedProjectsAvailable() async throws {
+        let contents = document(status: "🟢 順暢", updated: "2026-09-20 10:00")
+        try makeProject("A", contents)
+        try makeProject("B", contents)
+        let store = ProjectStore(root: root)
+        store.refresh()
+        try await Self.waitUntilLoaded(store)
+        let settings = Fixture.settings()
+        let menu = ProjectVisibilityList(store: store, settings: settings)
+        let first = menu.visibility(for: "A")
+        let second = menu.visibility(for: "B")
+        XCTAssertEqual(store.allProjects.count, 2)
+        XCTAssertTrue(first.wrappedValue)
+        first.wrappedValue = false
+        XCTAssertEqual(Self.ids(store.state), ["B"])
+        XCTAssertTrue(second.wrappedValue)
+        second.wrappedValue = false
+        XCTAssertEqual(store.state, .loaded(items: [], total: 0))
+        XCTAssertEqual(store.allProjects.count, 2, "全部取消仍有入口恢復")
+        XCTAssertEqual(settings.hiddenProjectIDs, ["A", "B"])
+        first.wrappedValue = true
+        XCTAssertEqual(Self.ids(store.state), ["A"])
+        XCTAssertEqual(settings.hiddenProjectIDs, ["B"])
+        XCTAssertTrue(settings.showProjectTicker)
+    }
+
+    @MainActor
+    func testSavedVisibilitySurvivesReloadAndNewProjectsStartVisible() async throws {
+        let (settings, defaults) = Fixture.settingsWithStore()
+        XCTAssertTrue(settings.hiddenProjectIDs.isEmpty)
+        settings.hiddenProjectIDs = ["B", "暫時離線"]
+        let restored = AppSettings(defaults: defaults)
+        let store = ProjectStore(root: root) { _ in
+            .loaded(items: ["C", "B", "A"].map { Self.item($0) }, total: 3)
+        }
+        store.setHiddenIDs(restored.hiddenProjectIDs)
+        XCTAssertEqual(store.state, .loading)
+        store.refresh()
+        try await Self.waitUntilLoaded(store)
+        XCTAssertEqual(Self.ids(store.state), ["C", "A"])
+        let menu = ProjectVisibilityList(store: store, settings: restored)
+        menu.visibility(for: "B").wrappedValue = true
+        XCTAssertEqual(Self.ids(store.state), ["C", "B", "A"])
+        XCTAssertEqual(restored.hiddenProjectIDs, ["暫時離線"])
+    }
+
+    @MainActor
+    func testHiddenBlockerNoLongerAffectsMood() async throws {
+        let items = MockData.projects()
+        let store = ProjectStore(root: root) { _ in .loaded(items: items, total: items.count) }
+        store.refresh()
+        try await Self.waitUntilLoaded(store)
+        let reminders = SectionState<ReminderItem>.loaded(items: [], total: 0)
+        XCTAssertEqual(Mood.decide(reminders: reminders, projects: store.state, now: Date()), .worried)
+        store.setHiddenIDs(["專案 A"])
+        XCTAssertEqual(Mood.decide(reminders: reminders, projects: store.state, now: Date()), .busy)
+    }
+
+    @MainActor
+    func testHiddenIDsDoNotMaskReadErrors() async throws {
+        let store = ProjectStore(root: root) { _ in .failed("讀取失敗") }
+        store.refresh()
+        try await Self.waitUntilLoaded(store)
+        store.setHiddenIDs(["A"])
+        XCTAssertEqual(store.state, .failed("讀取失敗"))
+        XCTAssertTrue(store.allProjects.isEmpty)
+    }
+
     // MARK: - 非同步的那條路徑
 
     /// `scan` 的結果要真的被送回 MainActor 的 `state`

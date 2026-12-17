@@ -14,7 +14,15 @@ import Observation
 @MainActor
 @Observable
 final class ProjectStore {
-    static let shared = ProjectStore()
+    static let shared: ProjectStore = {
+        let store = ProjectStore()
+        store.hiddenIDs = AppSettings.shared.hiddenProjectIDs
+        return store
+    }()
+
+    /// 選單必須能重新勾選已隱藏的專案。卡片、角色泡泡與狀態圖示只讀篩選後的 state。
+    private(set) var allProjects: [ProjectItem] = []
+    private(set) var hiddenIDs: Set<String> = []
 
     private(set) var state: SectionState<ProjectItem> = .loading
 
@@ -79,10 +87,34 @@ final class ProjectStore {
                 // `@Observable` 不比對相等性，指派同樣的內容也會發出變更通知。
                 // 少了這道守衛，60 秒計時器每輪都會讓整個專案區白重繪一次
                 // （M7 在 AgendaStore 的清單上踩過同一個坑）
-                guard self.state != result else { return }
-                self.state = result
+                self.applyScan(result)
             }
         }
+    }
+
+    private func applyScan(_ result: SectionState<ProjectItem>) {
+        if case .loaded(let items, _) = result {
+            if case .loaded = state, allProjects == items { return }
+            allProjects = items
+            publishVisibleProjects()
+        } else if state != result {
+            allProjects = []
+            state = result
+        }
+    }
+
+    /// 設定由選單保存。改顯示範圍只更新記憶體中的結果，不重新掃磁碟。
+    func setHiddenIDs(_ ids: Set<String>) {
+        guard hiddenIDs != ids else { return }
+        hiddenIDs = ids
+        if case .loaded = state { publishVisibleProjects() }
+    }
+
+    private func publishVisibleProjects() {
+        let hidden = hiddenIDs
+        let visible = hidden.isEmpty ? allProjects : allProjects.filter { !hidden.contains($0.id) }
+        let next = SectionState.loaded(items: visible, total: visible.count)
+        if state != next { state = next }
     }
 
     // MARK: - 掃描
