@@ -134,7 +134,7 @@ struct CollapsedCardView: View {
     /// 現在正在進行的行程。同時有多筆時，有時間的優先於整天行程——
     /// 使用者要的是「當前時間區間」，整天行程沒有那個語意。
     static func inProgressEvent(in items: [EventItem], now: Date) -> EventItem? {
-        let ongoing = items.filter { $0.start <= now && now < $0.end }
+        let ongoing = items.lazy.filter { $0.start <= now && now < $0.end }
         return ongoing.first { !$0.isAllDay } ?? ongoing.first
     }
 
@@ -143,7 +143,7 @@ struct CollapsedCardView: View {
     /// `items` 已由 `AgendaStore` 依開始時間排序，所以取第一筆符合的就是最近的。
     /// 涵蓋 `now` 的整天行程會先被 `inProgressEvent` 取走，不會走到這裡。
     static func upcomingEvent(in items: [EventItem], now: Date) -> EventItem? {
-        items.filter { $0.start > now }.min { $0.start < $1.start }
+        items.lazy.filter { $0.start > now }.min { $0.start < $1.start }
     }
 
     // MARK: - 提醒那一列
@@ -189,6 +189,13 @@ private struct CollapsedEventRow: View {
     @State private var isHovering = false
 
     var body: some View {
+        Button(action: onOpen) { label }
+            .buttonStyle(.plain)
+            .help("\(event.title)\n\(Formatting.eventDetail(for: event, now: now))")
+            .accessibilityHint("在行事曆中開啟")
+    }
+
+    private var label: some View {
         HStack(spacing: CollapsedMetrics.hSpacing) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(Color(nsColor: event.color))
@@ -212,7 +219,6 @@ private struct CollapsedEventRow: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: CollapsedMetrics.rowCorner, style: .continuous))
         .onHover { isHovering = $0 }
-        .onTapGesture(perform: onOpen)
     }
 }
 
@@ -227,33 +233,9 @@ private struct CollapsedReminderRow: View {
     @State private var isHovering = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: CollapsedMetrics.hSpacing) {
-            Button(action: onToggle) {
-                Image(systemName: isPending ? "inset.filled.circle" : "circle")
-                    .font(.system(size: CollapsedMetrics.circleSize))
-                    .foregroundStyle(Color(nsColor: reminder.color))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help(isPending ? "已勾選（僅緩衝期間可再點一次取消）" : "標記完成")
-
-            VStack(alignment: .leading, spacing: CollapsedMetrics.textSpacing) {
-                Text(reminder.title)
-                    .font(.system(size: CollapsedMetrics.titleSize))
-                    .strikethrough(isPending)
-                    .foregroundStyle(isPending ? Color.secondary : Color.primary)
-                    .lineLimit(1)
-                if let due = Formatting.reminderDueLabel(for: reminder, now: now) {
-                    Text(due)
-                        .font(.system(size: CollapsedMetrics.detailSize))
-                        .foregroundStyle(Formatting.isOverdue(reminder, now: now)
-                                         ? Color.red : Color.secondary)
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
-
-            Spacer(minLength: 0)
+        ReminderRowButtons(reminder: reminder, isPending: isPending, size: CollapsedMetrics.circleSize,
+                           onToggle: onToggle, onOpen: onOpen) {
+            details
         }
         .padding(.vertical, CollapsedMetrics.reminderVPadding)
         .padding(.horizontal, CollapsedMetrics.rowHPadding)
@@ -262,5 +244,21 @@ private struct CollapsedReminderRow: View {
                 .fill(Color.primary.opacity(isHovering ? 0.06 : 0))
         )
         .onHover { isHovering = $0 }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: CollapsedMetrics.textSpacing) {
+            Text(reminder.title)
+                .font(.system(size: CollapsedMetrics.titleSize))
+                .strikethrough(isPending)
+                .foregroundStyle(isPending ? Color.secondary : Color.primary)
+                .lineLimit(1)
+            if let due = Formatting.reminderDueLabel(for: reminder, now: now) {
+                Text(due)
+                    .font(.system(size: CollapsedMetrics.detailSize))
+                    .foregroundStyle(Formatting.isOverdue(reminder, now: now)
+                                     ? Color.red : Color.secondary)
+            }
+        }
     }
 }

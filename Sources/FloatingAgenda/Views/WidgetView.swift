@@ -59,6 +59,9 @@ struct WidgetView: View {
     var onOpenCalendarSettings: () -> Void = {}
     var onOpenReminderSettings: () -> Void = {}
 
+    // 捲動與一般版面切換時會重建子 View，展開狀態留在這一層。
+    @State private var eventsExpanded = true
+    @State private var remindersExpanded = true
     @State private var isHoveringCard = false
     /// 展開內容的自然高度，用來決定要不要換成捲動
     @State private var expandedContentHeight: CGFloat = 0
@@ -109,7 +112,7 @@ struct WidgetView: View {
         }
     }
 
-    /// 收合模式。不經過 `scrollingIfNeeded`：只有兩列，而且它的 snapshot 要與改版前逐位元組相同
+    /// 收合模式。不經過 `scrollingIfNeeded`：只有兩列
     private var collapsedContent: some View {
         VStack(alignment: .leading, spacing: 4) {
             collapsedDragStrip
@@ -168,6 +171,7 @@ struct WidgetView: View {
             // 行程列自己要可點，所以不能整層關
             header
             EventsSection(state: eventsState,
+                          isExpanded: $eventsExpanded,
                           tomorrow: tomorrowEvents,
                           now: now,
                           onOpen: onOpenEvent,
@@ -175,6 +179,7 @@ struct WidgetView: View {
             Divider()
                 .allowsHitTesting(false)
             RemindersSection(state: remindersState,
+                             isExpanded: $remindersExpanded,
                              pendingIDs: pendingReminderIDs,
                              errorMessage: reminderError,
                              now: now,

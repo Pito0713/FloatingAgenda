@@ -98,7 +98,10 @@ extension Formatting {
             return "逾期 \(max(days, 1)) 天"
         }
         guard reminder.dueHasTime else { return nil }
-        let minutes = Int((due.timeIntervalSince(now) / 60).rounded(.towardZero))
+        let interval = due.timeIntervalSince(now)
+        if interval == 0 { return "現在到期" }
+        if abs(interval) < 60 { return interval < 0 ? "逾期不到 1 分鐘" : "不到 1 分鐘到期" }
+        let minutes = Int(interval / 60)
         let span = abs(minutes) >= 60 ? "\(abs(minutes) / 60) 小時" : "\(max(abs(minutes), 1)) 分鐘"
         return minutes < 0 ? "逾期 \(span)" : "還有 \(span)"
     }

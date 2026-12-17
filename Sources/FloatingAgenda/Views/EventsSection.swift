@@ -7,6 +7,7 @@ import SwiftUI
 /// 放不下就整張卡捲動（`WidgetView.maxContentHeight`）
 struct EventsSection: View {
     let state: SectionState<EventItem>
+    @Binding var isExpanded: Bool
     /// 明天的行程，只在今天沒有行程時顯示
     var tomorrow: [EventItem] = []
     let now: Date
@@ -22,30 +23,23 @@ struct EventsSection: View {
         case .failed(let message):
             note(message)
         case .loaded(let items, _):
-            if items.isEmpty {
-                emptyToday
+            if items.isEmpty && tomorrow.isEmpty {
+                note("今天沒有行程")
             } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(items) { event in
-                        EventRow(event: event, now: now, onOpen: { onOpen(event) })
-                    }
-                }
+                eventList(items.isEmpty ? tomorrow : items, preview: items.isEmpty)
             }
         }
     }
 
-    /// 今天空著時先講明天：晚上打開卡片，最想知道的通常是明天第一件事幾點
-    @ViewBuilder
-    private var emptyToday: some View {
-        if tomorrow.isEmpty {
-            note("今天沒有行程")
-        } else {
-            VStack(alignment: .leading, spacing: 4) {
-                note("今天沒有行程 · 明天 \(tomorrow.count) 個行程")
-                ForEach(tomorrow) { event in
-                    EventRow(event: event, now: now, dayPrefix: "明天",
+    private func eventList(_ events: [EventItem], preview: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            AgendaSectionHeader(title: preview ? "明天行程" : "今天行程",
+                                count: "\(events.count) 個", isExpanded: $isExpanded)
+            if preview { note("今天沒有行程") }
+            if isExpanded {
+                ForEach(events) { event in
+                    EventRow(event: event, now: now, dayPrefix: preview ? "明天" : nil,
                              onOpen: { onOpen(event) })
-                        .opacity(0.75)
                 }
             }
         }
@@ -71,6 +65,17 @@ private struct EventRow: View {
     @State private var isHovering = false
 
     var body: some View {
+        let detail = [dayPrefix, Formatting.eventDetail(for: event, now: now)]
+            .compactMap { $0 }.joined(separator: " ")
+        return Button(action: onOpen) {
+            label(detail: detail)
+        }
+        .buttonStyle(.plain)
+        .help("\(event.title)\n\(detail)")
+        .accessibilityHint("在行事曆中開啟")
+    }
+
+    private func label(detail: String) -> some View {
         HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                 .fill(Color(nsColor: event.color))
@@ -79,9 +84,8 @@ private struct EventRow: View {
                 Text(event.title)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text([dayPrefix, Formatting.eventDetail(for: event, now: now)]
-                        .compactMap { $0 }.joined(separator: " "))
+                    .lineLimit(2)
+                Text(detail)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -97,6 +101,5 @@ private struct EventRow: View {
         // 整列都可點，不是只有文字
         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .onHover { isHovering = $0 }
-        .onTapGesture(perform: onOpen)
     }
 }
