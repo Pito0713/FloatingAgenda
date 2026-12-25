@@ -15,12 +15,15 @@ final class PanelController: NSObject, NSWindowDelegate {
     @ObservationIgnored var onScheduleDemand: ((ScheduleDemand) -> Void)?
     @ObservationIgnored let settings: AppSettings
     @ObservationIgnored private let panel: FloatingPanel
-    @ObservationIgnored private let hostingView: FirstMouseHostingView<PanelRootView>
+    /// 每種顯示狀態各留一份畫面，切換時只換 `contentView`，不拆掉重建。
+    /// 收起的區塊、捲動位置都還在，展開也只剩約三分之一的成本（docs/playbooks/ui-performance.md）
+    @ObservationIgnored private var hosts: [SizeKey: FirstMouseHostingView<PanelRootView>] = [:]
+    @ObservationIgnored private let bubblePulse = BubblePulse()
+    @ObservationIgnored private let projects: ProjectStore
     /// 程式自己調整 frame 時不要把位置寫回設定（避免尺寸同步被當成使用者拖曳）
     @ObservationIgnored private var isAdjustingFrame = false
     @ObservationIgnored private var screenObserver: NSObjectProtocol?
     @ObservationIgnored private var powerObservers: [NSObjectProtocol] = []
-    @ObservationIgnored private var escapeMonitor: Any?
     /// 每個模式上次量到的真實內容尺寸。
     ///
     /// 切換模式時拿它當初始尺寸，**不要**先擺一個佔位尺寸再指望
@@ -30,7 +33,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// （codex 2026-09-22 指出）。
     @ObservationIgnored private var lastKnownSize: [SizeKey: NSSize] = [:]
 
-    /// 角色模式有兩種尺寸（小精靈與展開的卡片），所以快取的 key 要同時帶上展開狀態
+    /// 角色模式有兩種尺寸（角色圖片與展開的卡片），所以快取的 key 要同時帶上展開狀態
     private struct SizeKey: Hashable {
         let mode: DisplayMode
         let expanded: Bool
@@ -41,94 +44,47 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
     /// 角色模式是不是展開成卡片了。
     ///
-    /// **暫時狀態，刻意不存**（M9 計畫 §4.5）：重開 App 一律從小精靈開始。
+    /// **暫時狀態，刻意不存**（M9 計畫 §4.5）：重開 App 一律從角色圖片開始。
     /// `@Observable` 追蹤它，選單列與右鍵選單才會跟著顯示「展開」或「收回」
     private(set) var isCharacterExpanded = false
-    /// 展開前小精靈的右上角。
+    /// 展開前角色圖片的右上角。
     ///
     /// 展開時若卡片會超出螢幕下緣，`constrained` 會把它往上推——
-    /// 收回時若直接用「被推上去之後」的右上角，小精靈就回不到原位，
-    /// 而且下次切換模式還會把這個位移過的位置存起來，等於小精靈會一路往上爬
+    /// 收回時若直接用「被推上去之後」的右上角，角色圖片就回不到原位，
+    /// 而且下次切換模式還會把這個位移過的位置存起來，等於角色圖片會一路往上爬
     /// （codex 2026-09-22 指出）
     @ObservationIgnored private var anchorBeforeExpand: CGPoint?
+    /// 雙欄卡片靠近螢幕右緣時會被推向左，這裡記住使用者原本放的左緣。
+    /// 收合或變回單欄時回到原位，也不把推過的位置存成設定
+    @ObservationIgnored private var leftBeforePush: CGFloat?
 
-    /// 目前可用的皮膚（內建 ＋ 掃描到的外部皮膚）與被拒絕的清單。
-    /// 只在**啟動時**與**打開角色選單時**重新掃描，不監聽資料夾（§4.6）
-    @ObservationIgnored private var skinGeneration = 0
-    private(set) var availableSkins: [Skin] = []
-    private(set) var rejectedSkins: [SkinRejection] = []
-
-    /// 目前生效的皮膚。選的那個不見了就退回內建角色
-    var activeSkin: Skin {
-        availableSkins.first { $0.id == settings.characterSkinID }
-            ?? CharacterAnimation.builtinSkin
-    }
-
-    /// 重新掃描皮膚資料夾。啟動時與外觀設定中手動重新掃描時呼叫
-    @discardableResult
-    func reloadSkins() -> Task<Void, Never> {
-        skinGeneration += 1
-        let generation = skinGeneration
-        let directory = SkinLoader.defaultDirectory()
-        // 掃描要讀 JSON、解 PNG、建 CGImage，皮膚多或磁碟慢時會拖住主執行緒，
-        // 連常駐動畫一起卡住（codex 2026-09-22 指出）。丟到背景，結果再切回來
-        return Task.detached(priority: .utility) {
-            let result = SkinLoader.scan(directory: directory)
-            await MainActor.run { [weak self] in
-                guard let self, self.skinGeneration == generation else { return }
-                self.availableSkins = [CharacterAnimation.builtinSkin] + result.skins
-                self.rejectedSkins = result.rejected
-                self.rebuildRootView()
-            }
-        }
-    }
-
-    /// 選一個皮膚
-    func selectSkin(_ id: String) {
-        guard settings.characterSkinID != id else { return }
-        settings.characterSkinID = id
-        rebuildRootView()
-    }
-
-    /// 打開皮膚資料夾。**不存在就先建立**——這是整個專案唯一會建立目錄的地方，
-    /// 而且只在使用者主動按下這一項時才會發生（§8 明文允許）
-    func openSkinsFolder() {
-        let directory = SkinLoader.defaultDirectory()
-        SkinLoader.ensureDirectoryExists(directory)
-        NSWorkspace.shared.open(directory)
-    }
-    /// 暫停動畫的原因。螢幕睡眠與工作階段切換是**各自獨立**的：
+    /// 暫停泡泡與排程查詢的原因。螢幕睡眠與工作階段切換是**各自獨立**的：
     /// 共用一個布林值的話，「切換使用者 → 螢幕睡眠 → 另一個使用者喚醒螢幕」
-    /// 會讓原本那個工作階段的動畫在看不見的情況下恢復
+    /// 會讓原本那個工作階段的泡泡在看不見的情況下恢復
     /// （codex 2026-09-22 指出）。要全部解除才恢復
     @ObservationIgnored private var screensAsleep = false
     @ObservationIgnored private var sessionInactive = false
-    private var isAnimationActive: Bool { !screensAsleep && !sessionInactive }
+    private var isSessionActive: Bool { !screensAsleep && !sessionInactive }
+    /// 使用者看得到面板。看不到就不換泡泡、不查排程
+    private var isPanelActive: Bool { isSessionActive && panel.isVisible }
 
     /// settings 預設值不能直接寫 `.shared`：預設引數在 nonisolated 情境求值，
     /// Swift 6 語言模式會直接變成錯誤
-    init(settings: AppSettings? = nil) {
+    init(settings: AppSettings? = nil, projects: ProjectStore? = nil) {
+        self.projects = projects ?? .shared
         let settings = settings ?? .shared
         self.settings = settings
         let mode = settings.displayMode
         displayMode = mode
         panel = FloatingPanel(contentRect: NSRect(origin: .zero, size: mode.provisionalSize))
-        hostingView = FirstMouseHostingView(
-            rootView: PanelRootView(mode: mode, onToggleCollapsed: {}, onSizeChange: { _ in }, settings: settings))
         super.init()
 
-        // 不設成 [] 的話，hosting view 自己的尺寸約束會跟我們的 setFrame 打架
-        hostingView.sizingOptions = []
-        panel.contentView = hostingView
         panel.delegate = self
         panel.alphaValue = settings.opacity
         panel.hasShadow = mode.wantsWindowShadow
-        availableSkins = [CharacterAnimation.builtinSkin]
         rebuildRootView()
         restoreFrame(size: startingSize(mode: mode, expanded: false))
-        reloadSkins()
         observeScreenChanges()
-        observeEscape()
     }
 
     deinit {
@@ -139,22 +95,23 @@ final class PanelController: NSObject, NSWindowDelegate {
         // 拿去 NotificationCenter.default 移除是無效操作（M2 踩過同一個坑）
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         powerObservers.forEach { workspaceCenter.removeObserver($0) }
-        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
     }
 
     var isVisible: Bool { panel.isVisible }
 
-    /// 以下兩個唯讀屬性存在的唯一理由是**讓測試能驗證面板幾何的整合路徑**
+    /// 以下的唯讀屬性存在的唯一理由是**讓測試能驗證面板幾何的整合路徑**
     /// （切換模式時位置存進哪個 key、還原到哪、陰影有沒有跟著換）。
     /// codex 2026-09-22 指出原本的測試全在純函式層，controller 存錯 key
-    /// 或切換順序寫反都測不出來。production 不使用這兩個屬性。
+    /// 或切換順序寫反都測不出來。production 不使用這些屬性。
     var panelFrame: NSRect { panel.frame }
     var panelHasShadow: Bool { panel.hasShadow }
+    var panelWindow: NSWindow { panel }
+    var isBubblePulseRunning: Bool { bubblePulse.isRunning }
 
     /// 用 orderFrontRegardless：面板不搶焦點，也不能讓 App 被啟動起來
     func show() {
         panel.orderFrontRegardless()
-        rebuildRootView()   // 隱藏期間動畫是停的，顯示回來要重新接上
+        rebuildRootView()   // 隱藏期間泡泡是停的，顯示回來要重新接上
     }
 
     func hide() {
@@ -187,7 +144,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         savePosition(for: displayMode)
         displayMode = mode
         settings.displayMode = mode
-        // 離開角色模式時把展開狀態收掉，下次回來才會從小精靈開始（§4.5）
+        // 離開角色模式時把展開狀態收掉，下次回來才會從角色圖片開始（§4.5）
         isCharacterExpanded = false
         anchorBeforeExpand = nil
         panel.hasShadow = mode.wantsWindowShadow
@@ -210,7 +167,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     var scheduleDemand: ScheduleDemand {
-        guard panel.isVisible, isAnimationActive,
+        guard isPanelActive,
               PanelRootView.showsSchedules(mode: displayMode, expanded: isCharacterExpanded,
                                            enabled: settings.showSchedules) else { return .none }
         return .visible(hidden: settings.hiddenScheduleLabels)
@@ -220,7 +177,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func rebuildRootView() {
         onScheduleDemand?(scheduleDemand)
         let key = currentSizeKey
-        hostingView.rootView = PanelRootView(
+        let isActive = isPanelActive
+        let root = PanelRootView(
             mode: displayMode,
             onToggleCollapsed: { [weak self] in
                 guard let self else { return }
@@ -233,12 +191,29 @@ final class PanelController: NSObject, NSWindowDelegate {
                 // 舊內容的最後一次回報可能晚一步才到，不擋掉會被算到新狀態的快取上
                 self?.setContentSize(size, from: key)
             },
-            skin: activeSkin,
-            isAnimating: isAnimationActive && panel.isVisible,
+            isActive: isActive,
+            bubblePulse: bubblePulse,
             isExpanded: isCharacterExpanded,
             onToggleExpanded: { [weak self] in self?.toggleCharacterExpanded() },
             characterMenu: { [weak self] in self?.makeCharacterMenu() },
-            maxContentHeight: maxContentHeight, settings: settings)
+            maxContentHeight: maxContentHeight, projects: projects, settings: settings)
+        bubblePulse.setActive(isActive && displayMode == .character && !isCharacterExpanded
+                              && settings.showBubble)
+        present(root, for: key)
+    }
+
+    private func present(_ root: PanelRootView, for key: SizeKey) {
+        let host: FirstMouseHostingView<PanelRootView>
+        if let existing = hosts[key] {
+            host = existing
+            host.rootView = root
+        } else {
+            host = FirstMouseHostingView(rootView: root)
+            // 不設成 [] 的話，hosting view 自己的尺寸約束會跟我們的 setFrame 打架
+            host.sizingOptions = []
+            hosts[key] = host
+        }
+        if panel.contentView !== host { panel.contentView = host }
     }
 
     /// 右鍵選單（M9 計畫 §4.2）
@@ -279,11 +254,11 @@ final class PanelController: NSObject, NSWindowDelegate {
         rebuildRootView()
     }
 
-    /// 點小精靈或泡泡展開成卡片，再點標題列的小精靈或按 Esc 收回（§4.5）。
+    /// 點角色圖片或泡泡展開成卡片，再點標題列的角色圖片收回（§4.5）。
     ///
-    /// 錨點不變（角色模式一律右上角），所以卡片會往**左下**長，小精靈原本的位置不動。
+    /// 錨點不變（角色模式一律右上角），所以卡片會往**左下**長，角色圖片原本的位置不動。
     /// 真實尺寸稍後由 onSizeChange 補正；若卡片會超出螢幕下緣，
-    /// `constrained` 會把它往上推（§5.4），而**存起來的小精靈位置不受影響**——
+    /// `constrained` 會把它往上推（§5.4），而**存起來的角色圖片位置不受影響**——
     /// `savePosition` 只在切換顯示模式與使用者拖曳時才呼叫
     func toggleCharacterExpanded() {
         guard displayMode == .character else { return }
@@ -305,7 +280,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
         anchorBeforeExpand = displayMode.anchor.point(of: panel.frame)
         isCharacterExpanded = true
-        // 展開的卡片要有毛玻璃與陰影，收回小精靈時再拿掉
+        // 展開的卡片要有毛玻璃與陰影，收回角色圖片時再拿掉
         panel.hasShadow = true
         rebuildRootView()
         // 立刻套上目標尺寸，不要停在舊尺寸等 onGeometryChange 來救——
@@ -316,39 +291,14 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.invalidateShadow()
     }
 
-    /// Esc 收回小精靈（§4.5）。
-    ///
-    /// ⚠️ **實測在一般情況下不會生效**，這是刻意接受的限制：
-    /// 面板是 `.nonactivatingPanel` 且 `canBecomeKey = false`，點它不會讓 App 變成作用中
-    /// （實測 `NSApp.isActive == false`、`keyWindow == nil`），
-    /// 所以 local monitor 收不到鍵盤事件。
-    ///
-    /// 要讓它可靠運作只有兩條路，兩條都不划算：
-    /// 讓面板可以成為 key window（等於點一下小精靈就搶走使用者當前 App 的焦點，
-    /// 與整個懸浮視窗的設計前提相反），或改用 global monitor
-    /// （需要輔助使用權限，而且會攔截整個系統的 Esc）。
-    ///
-    /// 保留這段是因為它在 App 剛好是作用中時仍然有效（例如剛開過選單列）；
-    /// 可靠的收回入口是**標題列的小精靈**與**右鍵選單的「收回」**，兩者都不需要焦點。
-    /// UI 上已經不再宣傳 Esc（codex 2026-09-22 指出，實測確認）
-    private func observeEscape() {
-        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.keyCode == 53 else { return event }   // 53 = Esc
-            guard !(event.window is SettingsWindow), !(event.window?.sheetParent is SettingsWindow),
-                  displayMode == .character, isCharacterExpanded else { return event }
-            toggleCharacterExpanded()
-            return nil
-        }
-    }
-
-    /// 螢幕睡眠／鎖定時停掉動畫，醒來再恢復（§5.3）。
+    /// 螢幕睡眠／鎖定時停掉泡泡與排程查詢，醒來再恢復（§5.3）。
     /// 兩個原因分開記，全部解除才恢復
     private func setPaused(screensAsleep asleep: Bool? = nil,
                            sessionInactive inactive: Bool? = nil) {
-        let before = isAnimationActive
+        let before = isSessionActive
         if let asleep { screensAsleep = asleep }
         if let inactive { sessionInactive = inactive }
-        guard isAnimationActive != before else { return }
+        guard isSessionActive != before else { return }
         rebuildRootView()
     }
 
@@ -368,8 +318,8 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// 面板尺寸跟著內容伸縮，但**目前模式的錨點不動**。
     ///
-    /// 完整／收合模式錨在左上角（寬度固定，只有高度會變）；
-    /// 角色模式錨在右上角（寬高都會變）。
+    /// 完整／收合模式錨在左上角（開雙欄時寬度也會變）；
+    /// 角色模式錨在右下角（寬高都會變）。
     private func setContentSize(_ size: CGSize, from key: SizeKey? = nil) {
         guard size.width.isFinite, size.height.isFinite,
               size.width > 0, size.height > 0 else { return }
@@ -384,14 +334,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard abs(frame.width - size.width) > 0.5
                 || abs(frame.height - size.height) > 0.5 else { return }
 
-        let anchor = displayMode.anchor
-        let target = anchor.frame(at: anchor.point(of: frame), size: size)
-
-        isAdjustingFrame = true
         // 保持錨點不動是規則，但若那會讓面板長到畫面外就必須夾回來——
         // 實際會遇到的情境是「把收合的卡片拖到螢幕底部，再展開」
-        panel.setFrame(Self.constrained(target, anchor: anchor), display: true, animate: false)
-        isAdjustingFrame = false
+        applyAnchor(currentAnchorPoint(for: displayMode), size: size, mode: displayMode)
         // 透明視窗的陰影不會自己跟著內容更新
         panel.invalidateShadow()
     }
@@ -416,7 +361,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         observePowerAndSession()
     }
 
-    /// 螢幕睡著或使用者切換帳號／鎖定時，常駐動畫沒有理由繼續跑
+    /// 螢幕睡著或使用者切換帳號／鎖定時，泡泡沒有理由繼續換
     private func observePowerAndSession() {
         let center = NSWorkspace.shared.notificationCenter
         let events: [(NSNotification.Name, Bool, Bool)] = [
@@ -446,6 +391,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             // 還看得到但可能有一部分超出邊界 → 夾回來就好，不必跳回預設位置
             let fitted = Self.constrained(panel.frame, anchor: anchor)
             if fitted != panel.frame {
+                leftBeforePush = nil
                 isAdjustingFrame = true
                 panel.setFrame(fitted, display: true, animate: false)
                 isAdjustingFrame = false
@@ -487,16 +433,24 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func savePosition(for mode: DisplayMode) {
-        let point = mode.anchor.point(of: panel.frame)
+        let point = currentAnchorPoint(for: mode)
         switch mode {
         case .full, .collapsed: settings.panelTopLeft = point
         case .character: settings.characterBottomRight = point
         }
     }
 
+    private func currentAnchorPoint(for mode: DisplayMode) -> CGPoint {
+        var point = mode.anchor.point(of: panel.frame)
+        if mode.anchor == .topLeft, let leftBeforePush { point.x = leftBeforePush }
+        return point
+    }
+
     private func applyAnchor(_ point: CGPoint, size: NSSize, mode: DisplayMode) {
-        let desired = Self.constrained(mode.anchor.frame(at: point, size: size),
-                                       anchor: mode.anchor)
+        let target = mode.anchor.frame(at: point, size: size)
+        let desired = Self.constrained(target, anchor: mode.anchor)
+        leftBeforePush = mode.anchor == .topLeft && size.width > PanelMetrics.width
+            && desired.minX < target.minX - 0.5 ? target.minX : nil
         isAdjustingFrame = true
         panel.setFrame(desired, display: true)
         isAdjustingFrame = false
@@ -511,6 +465,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func windowDidMove(_ notification: Notification) {
         guard !isAdjustingFrame else { return }
+        leftBeforePush = nil   // 使用者拖過了，以新位置為準
         savePosition(for: displayMode)
     }
 }

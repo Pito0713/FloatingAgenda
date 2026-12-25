@@ -1,6 +1,6 @@
-import AppKit
+import Foundation
 
-/// 小精靈的心情（M9 計畫 §4.3）。
+/// 今天的整體狀態，決定選單列圖示的小圓點（M9 計畫 §4.3）。
 ///
 /// 判定寫成純函式，UI 只負責顯示。
 enum Mood: String, CaseIterable {
@@ -12,21 +12,6 @@ enum Mood: String, CaseIterable {
     case happy
     /// 提醒和專案都讀不到
     case sleepy
-
-    var bodyColor: NSColor {
-        switch self {
-        case .worried: NSColor(srgbRed: 0.98, green: 0.62, blue: 0.24, alpha: 1)   // 橘
-        case .busy: NSColor(srgbRed: 0.35, green: 0.62, blue: 0.96, alpha: 1)      // 藍
-        case .happy: NSColor(srgbRed: 0.42, green: 0.80, blue: 0.47, alpha: 1)     // 綠
-        case .sleepy: NSColor(srgbRed: 0.62, green: 0.64, blue: 0.68, alpha: 1)    // 灰
-        }
-    }
-
-    /// 睡著的時候不彈跳也不抖（計畫 §4.3）
-    var isAnimated: Bool { self != .sleepy }
-
-    /// 只有 `worried` 是抖動，其餘會動的是上下彈跳
-    var shakes: Bool { self == .worried }
 
     /// 決定心情。**純函式**，不碰任何全域狀態。
     ///

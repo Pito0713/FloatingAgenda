@@ -41,16 +41,19 @@ struct WidgetView: View {
     var onOpenSchedule: (ScheduleItem) -> Void = { _ in }
     /// 有設定點擊指令的排程 Label，見 `SchedulesSection.actionableIDs`
     var actionableScheduleIDs: Set<String> = []
-    /// 角色模式展開時，標題列最左邊放一個 24pt 的小精靈，點它收回（§4.5）
-    var characterMood: Mood?
-    /// 標題列那隻 24pt 小精靈要用哪個皮膚（M9 計畫 §4.6）
-    var characterSkin: Skin = CharacterAnimation.builtinSkin
+    /// 角色模式展開時，標題列最左邊放一張 24pt 的角色圖片，點它收回（§4.5）
+    var showsCharacter = false
     var onCollapseToCharacter: () -> Void = {}
     /// 右上角的收合箭頭要不要出現。
-    /// 角色模式展開時傳 false——那裡的收回入口是標題列的小精靈與 Esc，
+    /// 角色模式展開時傳 false——那裡的收回入口是標題列的角色圖片，
     /// 留著箭頭會是一顆滑過去就浮現、寫著「收合」卻按了沒反應的按鈕
     /// （codex 2026-09-22 指出）
     var showsCollapseButton = true
+    /// 使用者收起的區塊。存在設定裡，切換模式與重開 App 都記得
+    var collapsedSections: Set<CardSection> = []
+    var onSetExpanded: (CardSection, Bool) -> Void = { _, _ in }
+    /// 排程與專案移到右欄，減少捲動。右欄沒有內容時維持單欄
+    var prefersTwoColumns = false
     var onOpenProject: (ProjectItem) -> Void = { _ in }
     /// 所有互動都用注入的方式傳進來，View 層完全不認識 AgendaStore。
     /// snapshot 傳空實作 → 結構上不可能誤觸寫入，也不會開啟任何 App
@@ -61,22 +64,19 @@ struct WidgetView: View {
     var onOpenReminderSettings: () -> Void = {}
 
     @Environment(\.colorScheme) private var scheme
-    // 切換捲動容器時會重建子 View，展開狀態留在這一層。
-    @State private var eventsExpanded = true
-    @State private var remindersExpanded = true
-    @State private var schedulesExpanded = true
-    @State private var projectsExpanded = true
-    @State private var isHoveringCard = false
+    @State private var hover = CardHover()
     /// 展開內容的自然高度，用來決定要不要換成捲動
     @State private var expandedContentHeight: CGFloat = 0
 
     var body: some View {
         content
             .overlay(alignment: .topTrailing) {
-                if showsCollapseButton { collapseButton }
+                if showsCollapseButton {
+                    CollapseButton(hover: hover, isCollapsed: isCollapsed, action: onToggleCollapsed)
+                }
             }
             .padding(PanelMetrics.padding)
-            .frame(width: PanelMetrics.width, alignment: .leading)
+            .frame(width: isTwoColumn ? PanelMetrics.twoColumnWidth : PanelMetrics.width, alignment: .leading)
             .background(alignment: .topTrailing) {
                 HorizonView()
                     .frame(height: isCollapsed ? 45 : 62)
@@ -91,7 +91,7 @@ struct WidgetView: View {
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
                     .allowsHitTesting(false)
             }
-            .onHover { isHoveringCard = $0 }
+            .onHover { hover.isInside = $0 }
     }
 
     @ViewBuilder
@@ -149,31 +149,60 @@ struct WidgetView: View {
     /// §7.1「完整模式 snapshot 逐位元組不變」——多一層 VStack 就會讓反鋸齒差 1–2/255。
     /// 改成看詳情的版面時使用者同意換掉那批基準圖，兩份就沒有理由再分開維護。
     /// 唯一的差別：角色模式展開是特地點開來看專案的，讀不到資料要說一句話
+    @ViewBuilder
     private var expandedContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            fixedSections
-            if let schedulesState {
-                schedulesSection(schedulesState)
+        if isTwoColumn {
+            HStack(alignment: .top, spacing: PanelMetrics.columnGap) {
+                fixedSections.frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 10) { extraSections }
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let projectsState {
-                projectsSection(projectsState, showsStatusNotes: characterMood != nil)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                fixedSections
+                extraSections
             }
         }
     }
 
+    @ViewBuilder
+    private var extraSections: some View {
+        if let schedulesState {
+            schedulesSection(schedulesState)
+        }
+        if let projectsState {
+            projectsSection(projectsState, showsStatusNotes: showsCharacter)
+        }
+    }
+
+    private var isTwoColumn: Bool {
+        prefersTwoColumns && !isCollapsed && (Self.hasItems(schedulesState) || Self.hasItems(projectsState))
+    }
+
+    private static func hasItems<Item>(_ state: SectionState<Item>?) -> Bool {
+        guard case .loaded(let items, _) = state else { return false }
+        return !items.isEmpty
+    }
+
+    private func expansion(_ section: CardSection) -> Binding<Bool> {
+        Binding(get: { !collapsedSections.contains(section) }, set: { onSetExpanded(section, $0) })
+    }
+
     private func projectsSection(_ state: SectionState<ProjectItem>,
                                  showsStatusNotes: Bool) -> some View {
-        ProjectsSection(state: state, isExpanded: $projectsExpanded,
+        ProjectsSection(state: state, isExpanded: expansion(.projects),
                         now: now,
                         showsStatusNotes: showsStatusNotes,
+                        showsDivider: !isTwoColumn || Self.hasItems(schedulesState),
                         onOpen: onOpenProject,
                         onOpenReview: onOpenReview)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func schedulesSection(_ state: SectionState<ScheduleItem>) -> some View {
-        SchedulesSection(state: state, isExpanded: $schedulesExpanded, now: now,
+        SchedulesSection(state: state, isExpanded: expansion(.schedules), now: now,
                          actionableIDs: actionableScheduleIDs,
+                         showsDivider: !isTwoColumn,
                          onOpen: onOpenSchedule)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -181,7 +210,7 @@ struct WidgetView: View {
     private var fixedSections: some View {
         VStack(alignment: .leading, spacing: 10) {
             EventsSection(state: eventsState,
-                          isExpanded: $eventsExpanded,
+                          isExpanded: expansion(.events),
                           tomorrow: tomorrowEvents,
                           now: now,
                           onOpen: onOpenEvent,
@@ -189,7 +218,7 @@ struct WidgetView: View {
             Divider()
                 .allowsHitTesting(false)
             RemindersSection(state: remindersState,
-                             isExpanded: $remindersExpanded,
+                             isExpanded: expansion(.reminders),
                              pendingIDs: pendingReminderIDs,
                              errorMessage: reminderError,
                              now: now,
@@ -199,19 +228,19 @@ struct WidgetView: View {
         }
     }
 
-    /// 角色模式展開時，標題左邊多一個 24pt 的小精靈當「收回」的入口（§4.5）
+    /// 角色模式展開時，標題左邊多一張 24pt 的角色圖片當「收回」的入口（§4.5）
     private var header: some View {
         HStack(spacing: 6) {
-            if let characterMood {
+            if showsCharacter {
                 Button(action: onCollapseToCharacter) {
-                    CharacterView(mood: characterMood, skin: characterSkin)
+                    CharacterView()
                         .scaleEffect(24.0 / PanelMetrics.characterSize)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("收回小精靈")
-                .help("收回小精靈")
+                .accessibilityLabel("收回成角色")
+                .help("收回成角色")
             }
             HeaderView(date: now)
                 .allowsHitTesting(false)
@@ -229,29 +258,6 @@ struct WidgetView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: PanelMetrics.collapsedDragStripHeight)
             .allowsHitTesting(false)
-    }
-
-    /// 收合時常駐，完整模式只在滑過卡片時浮現（跟原生小工具一樣）
-    private var isVisible: Bool { isCollapsed || isHoveringCard }
-
-    private var collapseButton: some View {
-        Button(action: onToggleCollapsed) {
-            Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(ink.button)
-                .frame(width: 24, height: 24)
-                .background(
-                    Circle().fill(surface.opacity(isHoveringCard ? 0.96 : 0.80))
-                )
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .opacity(isVisible ? 1 : 0)
-        // .opacity(0) 不會關閉 hit testing：不加這行，完整模式下右上角會有一個
-        // 看不見但可點、而且擋住拖曳的按鈕
-        .allowsHitTesting(isVisible)
-        .accessibilityLabel(isCollapsed ? "展開" : "收合")
-        .help(isCollapsed ? "展開" : "收合")
     }
 
     private var surface: Color {
@@ -274,5 +280,44 @@ struct WidgetView: View {
             RoundedRectangle(cornerRadius: PanelMetrics.cornerRadius, style: .continuous)
                 .fill(ink.previewBackground(dark: scheme == .dark).color)
         }
+    }
+}
+
+/// 滑鼠在不在卡片上。獨立成物件，滑鼠進出時只重畫讀它的 `CollapseButton`，不重算整張卡片
+@MainActor
+@Observable
+final class CardHover {
+    var isInside = false
+}
+
+private struct CollapseButton: View {
+    @Environment(\.cardPalette) private var ink
+    @Environment(\.colorScheme) private var scheme
+    let hover: CardHover
+    let isCollapsed: Bool
+    let action: () -> Void
+
+    /// 收合時常駐，完整模式只在滑過卡片時浮現（跟原生小工具一樣）
+    private var isVisible: Bool { isCollapsed || hover.isInside }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(ink.button)
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle().fill(ink.sample(.background, dark: scheme == .dark).color
+                        .opacity(hover.isInside ? 0.96 : 0.80))
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isVisible ? 1 : 0)
+        // .opacity(0) 不會關閉 hit testing：不加這行，完整模式下右上角會有一個
+        // 看不見但可點、而且擋住拖曳的按鈕
+        .allowsHitTesting(isVisible)
+        .accessibilityLabel(isCollapsed ? "展開" : "收合")
+        .help(isCollapsed ? "展開" : "收合")
     }
 }

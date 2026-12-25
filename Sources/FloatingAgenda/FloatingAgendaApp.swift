@@ -19,7 +19,7 @@ struct FloatingAgendaApp: App {
 /// 拆成獨立的 `View` 而不是把 `Image` 直接寫在 `MenuBarExtra` 的 label 裡，
 /// 是為了讓 `@Observable` 的追蹤有一個 body 可以掛：心情變了圖示才會跟著換。
 ///
-/// 心情用 `Mood.decide` 算，跟面板上那隻小精靈同一個來源（見 `PanelRootView.mood`）。
+/// 心情用 `Mood.decide` 算，決定圖示右下角的小圓點。
 private struct MenuBarIconLabel: View {
     private let store = AgendaStore.shared
     private let projects = ProjectStore.shared

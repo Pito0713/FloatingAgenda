@@ -171,6 +171,20 @@ struct SettingsView: View {
         })
     }
 
+    private func percentSlider(_ title: String, _ key: ReferenceWritableKeyPath<AppSettings, Double>,
+                               in range: ClosedRange<Double>) -> some View {
+        HStack {
+            Slider(value: Binding(get: { settings[keyPath: key] }, set: {
+                settings[keyPath: key] = $0
+                panel.reloadPanelContent()
+                revision += 1
+            }), in: range) { Text(title) }
+            Text(settings[keyPath: key].formatted(.percent.precision(.fractionLength(0))))
+                .monospacedDigit()
+                .frame(width: 48, alignment: .trailing)
+        }
+    }
+
     private var appearance: some View {
         Group {
             Section("懸浮窗") {
@@ -189,6 +203,11 @@ struct SettingsView: View {
                         .frame(width: 48, alignment: .trailing)
                 }
             }
+            Section {
+                Toggle("寬版雙欄", isOn: panelToggle(\.twoColumnCard))
+            } footer: {
+                Text("排程與專案移到右欄，減少捲動。沒有排程和專案時維持單欄。")
+            }
             Section("配色") {
                 HStack {
                     Text("卡片文字與底色")
@@ -200,21 +219,15 @@ struct SettingsView: View {
                 }
             }
             Section {
+                percentSlider("角色大小", \.characterScale, in: AppSettings.characterScaleRange)
                 Toggle("顯示對話泡泡", isOn: panelToggle(\.showBubble))
-                Picker("皮膚", selection: Binding(get: { panel.activeSkin.id }, set: {
-                    panel.selectSkin($0)
-                    revision += 1
-                })) {
-                    ForEach(panel.availableSkins) { skin in Text(skin.name).tag(skin.id) }
-                }
-                HStack {
-                    Button("打開資料夾…") { panel.openSkinsFolder() }
-                    Button("重新掃描") { panel.reloadSkins() }
+                if settings.showBubble {
+                    percentSlider("泡泡不透明度", \.bubbleOpacity, in: AppSettings.bubbleOpacityRange)
                 }
             } header: {
                 Text("角色")
             } footer: {
-                Text("皮膚與對話泡泡只在角色模式生效。")
+                Text("只在角色模式生效。")
             }
         }
     }

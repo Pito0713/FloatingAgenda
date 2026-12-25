@@ -66,19 +66,4 @@ final class RefreshCoordinatorTests: XCTestCase {
         panel.reloadPanelContent()
         XCTAssertEqual(demand, .none)
     }
-
-    func testFramesMatchPixelDefinitionsAcrossBlinkCycle() throws {
-        let skin = CharacterAnimation.builtinSkin
-        for mood in Mood.allCases {
-            for tick in [0, 1, 2, 12, 125] {
-                let grid = try PixelSprite.Grid(CharacterAnimation.rows(mood: mood, tick: tick))
-                let expected = try XCTUnwrap(PixelSprite.image(grid, palette: .init(body: mood.bodyColor)))
-                let actual = try XCTUnwrap(CharacterAnimation.image(skin: skin, mood: mood, tick: tick))
-                XCTAssertEqual(actual.dataProvider?.data as Data?, expected.dataProvider?.data as Data?)
-                if !CharacterAnimation.isBlinking(tick: tick, mood: mood) {
-                    XCTAssertTrue(actual === skin.image(mood: mood, index: tick))
-                }
-            }
-        }
-    }
 }

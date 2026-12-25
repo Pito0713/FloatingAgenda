@@ -1,6 +1,7 @@
 import SwiftUI
 
-enum CardSection {
+/// raw value 會存進設定（`AppSettings.collapsedSections`），不要改名
+enum CardSection: String, CaseIterable {
     case events, reminders, schedules, projects
 
     var symbol: String {

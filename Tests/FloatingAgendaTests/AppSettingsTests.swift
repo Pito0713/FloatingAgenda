@@ -145,4 +145,51 @@ final class AppSettingsTests: XCTestCase {
         settings.panelTopLeft = nil
         XCTAssertNil(settings.panelTopLeft)
     }
+
+    // MARK: - 收起的區塊、雙欄、角色大小、泡泡透明度
+
+    @MainActor
+    func testCollapsedSectionsSurviveARelaunch() {
+        let (settings, store) = Fixture.settingsWithStore()
+        XCTAssertEqual(settings.collapsedSections, [], "預設全部展開")
+        settings.setExpanded(false, for: .reminders)
+        settings.setExpanded(false, for: .projects)
+        settings.setExpanded(true, for: .projects)
+        XCTAssertEqual(AppSettings(defaults: store).collapsedSections, [.reminders])
+    }
+
+    @MainActor
+    func testUnknownCollapsedSectionsAreIgnored() {
+        let (_, store) = Fixture.settingsWithStore()
+        store.set(["weather", "events"], forKey: "collapsedSections")
+        XCTAssertEqual(AppSettings(defaults: store).collapsedSections, [.events])
+    }
+
+    /// 預設值要和加入這些設定之前的外觀相同
+    @MainActor
+    func testNewAppearanceSettingsDefaultToThePreviousLook() {
+        let (settings, _) = Fixture.settingsWithStore()
+        XCTAssertFalse(settings.twoColumnCard)
+        XCTAssertEqual(settings.characterScale, 1)
+        XCTAssertEqual(settings.bubbleOpacity, 1)
+    }
+
+    @MainActor
+    func testScaleAndBubbleOpacityAreClampedOnReadAndWrite() {
+        let (settings, store) = Fixture.settingsWithStore()
+        settings.characterScale = 99
+        settings.bubbleOpacity = -1
+        XCTAssertEqual(settings.characterScale, 2)
+        XCTAssertEqual(settings.bubbleOpacity, 0.2)
+        store.set(0.0, forKey: "characterScale")
+        store.set(7.0, forKey: "bubbleOpacity")
+        XCTAssertEqual(settings.characterScale, 0.75)
+        XCTAssertEqual(settings.bubbleOpacity, 1)
+        store.set("大", forKey: "characterScale")
+        store.set("淡", forKey: "bubbleOpacity")
+        XCTAssertEqual(settings.characterScale, 1, "型別不對時不該變成 0")
+        XCTAssertEqual(settings.bubbleOpacity, 1)
+        settings.characterScale = .nan
+        XCTAssertEqual(settings.characterScale, 1)
+    }
 }

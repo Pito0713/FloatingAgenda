@@ -1,5 +1,4 @@
 import SwiftUI
-import Combine
 
 /// 面板的根視圖：依注入的顯示模式決定內容，並把量到的**寬與高**回報給 PanelController。
 ///
@@ -13,10 +12,9 @@ struct PanelRootView: View {
     let mode: DisplayMode
     let onToggleCollapsed: () -> Void
     let onSizeChange: (CGSize) -> Void
-    /// 要用哪個皮膚畫小精靈（M9 計畫 §4.6）
-    var skin: Skin = CharacterAnimation.builtinSkin
-    /// 角色模式的動畫要不要跑。面板隱藏、螢幕睡眠或鎖定時傳 false（M9 計畫 §5.3）
-    var isAnimating = true
+    /// 使用者看不看得到面板。面板隱藏、螢幕睡眠或鎖定時傳 false（M9 計畫 §5.3）
+    var isActive = true
+    let bubblePulse: BubblePulse
     /// 角色模式是不是展開成卡片了。**暫時狀態，不存**（§4.5）
     var isExpanded = false
     var onToggleExpanded: () -> Void = {}
@@ -25,7 +23,7 @@ struct PanelRootView: View {
     /// 由 `PanelController` 依面板所在螢幕的可用高度算好傳進來
     var maxContentHeight: CGFloat?
     private let store = AgendaStore.shared
-    private let projects = ProjectStore.shared
+    var projects: ProjectStore = .shared
     private let schedules = ScheduleStore.shared
     var settings: AppSettings = .shared
     @Environment(\.colorScheme) private var scheme
@@ -76,7 +74,7 @@ struct PanelRootView: View {
     /// 完整模式的專案輪播（使用者 2026-09-29 要求）。
     ///
     /// 與 `showsProjects` 畫的是同一個 `ProjectsSection`，差別只在哪個模式看得到：
-    /// 收合模式只剩兩列塞不下，角色模式待機時面板只有小精靈那麼大。
+    /// 收合模式只剩兩列塞不下，角色模式待機時面板只有角色圖片那麼大。
     /// 一樣抽成 static 純函式讓規則能被測試釘住——`--snapshot` 直接渲染 `WidgetView`，
     /// 不經過 `PanelRootView`
     static func showsProjectTicker(mode: DisplayMode, enabled: Bool) -> Bool {
@@ -89,7 +87,7 @@ struct PanelRootView: View {
     }
 
     /// 排程區：完整模式，以及角色模式展開後（兩邊畫的是同一個 `SchedulesSection`）。
-    /// 收合模式只剩兩列、角色模式待機只有小精靈，都放不下。
+    /// 收合模式只剩兩列、角色模式待機只有角色圖片，都放不下。
     /// 抽成 static 純函式的理由同 `showsProjectTicker`
     static func showsSchedules(mode: DisplayMode, expanded: Bool, enabled: Bool) -> Bool {
         enabled && (mode == .full || (mode == .character && expanded))
@@ -147,11 +145,7 @@ struct PanelRootView: View {
     }
 
     private var now: Date {
-        isAnimating ? RefreshCoordinator.shared.clock.now : Date()
-    }
-
-    private var mood: Mood {
-        Mood.decide(reminders: store.remindersState, projects: projects.state, now: now)
+        isActive ? RefreshCoordinator.shared.clock.now : Date()
     }
 
     // MARK: - 完整／收合模式
@@ -174,35 +168,36 @@ struct PanelRootView: View {
                    schedulesState: visibleSchedules,
                    onOpenSchedule: { openSchedule($0) },
                    actionableScheduleIDs: actionableIDs(in: visibleSchedules),
-                   characterMood: character ? mood : nil,
-                   characterSkin: skin,
+                   showsCharacter: character,
                    onCollapseToCharacter: onToggleExpanded,
                    showsCollapseButton: !character,
+                   collapsedSections: settings.collapsedSections,
+                   onSetExpanded: { settings.setExpanded($1, for: $0) },
+                   prefersTwoColumns: settings.twoColumnCard,
                    onOpenProject: { NSWorkspace.shared.open($0.fileURL) },
                    onOpenEvent: { store.openInCalendar($0) },
                    onToggleReminder: { store.toggleCompletion($0) },
                    onOpenReminder: { store.openInReminders($0) },
                    onOpenCalendarSettings: { store.openPrivacySettings(for: .event) },
                    onOpenReminderSettings: { store.openPrivacySettings(for: .reminder) })
-            .frame(width: PanelMetrics.width)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - 角色模式：待機
 
-    /// 泡泡在小精靈**左邊**、垂直置中（§4.2）。
-    /// 沒有泡泡時，面板大小就等於小精靈的大小——點擊穿透靠的就是這件事（§5.4）
+    /// 泡泡在角色圖片**左邊**、垂直置中（§4.2）。
+    /// 沒有泡泡時，面板大小就等於角色圖片的大小——點擊穿透靠的就是這件事（§5.4）
     private var idleCharacter: some View {
-        // 泡泡的**底部**對齊小精靈的**垂直中線**（使用者 2026-09-23 定案）。
+        // 泡泡的**底部**對齊角色圖片的**垂直中線**（使用者 2026-09-23 定案）。
         //
-        // 置中對齊會讓長泡泡把小精靈擠到中間、上下都是框；
-        // 頂端對齊則會讓長泡泡整片往下長，小精靈卡在最上面。
+        // 置中對齊會讓長泡泡把角色圖片擠到中間、上下都是框；
+        // 頂端對齊則會讓長泡泡整片往下長，角色圖片卡在最上面。
         // 只有「泡泡底部 ＝ 人物中線」能讓泡泡**一律往上長**、
         // 人物永遠在泡泡的右下方，也就是漫畫對話框的相對位置。
         HStack(alignment: .bubbleBottomToCharacterCenter, spacing: 6) {
             if settings.showBubble, let line = rotation.current {
-                BubbleView(text: line.text) { isHoveringBubble = $0 }
-                    // 點泡泡的效果跟點小精靈一樣（§4.2）
+                BubbleView(text: line.text, opacity: settings.bubbleOpacity) { isHoveringBubble = $0 }
+                    // 點泡泡的效果跟點角色圖片一樣（§4.2）
                     .onTapGesture(perform: onToggleExpanded)
                     .transition(.opacity)
                     .id(line.id)
@@ -216,49 +211,32 @@ struct PanelRootView: View {
         // 旁邊多出一片看不見卻擋住桌面的區域——那正是 §5.4 的點擊穿透要避免的
         .fixedSize()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: rotation.current?.id)
-        .onChange(of: settings.showBubble && isAnimating, initial: true) { rebuildLines() }
+        .onChange(of: settings.showBubble && isActive, initial: true) { rebuildLines() }
         .onChange(of: bubbleTick) { rebuildLines() }
         .onChange(of: store.remindersState) { rebuildLines() }
         .onChange(of: projects.state) { rebuildLines() }
         // 每則顯示 10 秒。滑鼠停在泡泡上時暫停（§4.2、§4.4）。
-        //
-        // 計時器只在**真的看得到泡泡**時才建立：關掉「顯示對話泡泡」、
-        // 面板隱藏、螢幕睡眠時都不該有東西在跳（codex 2026-09-22 指出
-        // 原本的訂閱不受這些條件控制）
-        .onReceive(bubbleTimer) { _ in
+        // 節拍由 PanelController 控制，只在真的看得到泡泡時才跑
+        .onChange(of: bubblePulse.beat) {
             guard !isHoveringBubble else { return }
             rotation.advance()
         }
     }
 
     private var characterSprite: some View {
-        CharacterLiveView(mood: mood,
-                          skin: skin,
-                          isAnimating: isAnimating,
-                          onClick: onToggleExpanded,
-                          menu: characterMenu)
-            .frame(width: PanelMetrics.characterSize + PanelMetrics.characterPadding * 2,
-                   height: PanelMetrics.characterSize + PanelMetrics.characterPadding * 2)
+        let side = PanelMetrics.characterSize * settings.characterScale + PanelMetrics.characterPadding * 2
+        return CharacterLiveView(onClick: onToggleExpanded, menu: characterMenu)
+            .frame(width: side, height: side)
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var bubbleTick: Date? {
-        settings.showBubble && isAnimating ? RefreshCoordinator.shared.clock.tick : nil
-    }
-
-    /// 看不到泡泡時給一個永遠不發訊號的 publisher，等於沒有計時器
-    private var bubbleTimer: AnyPublisher<Date, Never> {
-        guard settings.showBubble, isAnimating, rotation.lines.count > 1 else {
-            return Empty<Date, Never>(completeImmediately: false).eraseToAnyPublisher()
-        }
-        return Timer.publish(every: BubbleRotation.interval, on: .main, in: .common)
-            .autoconnect()
-            .eraseToAnyPublisher()
+        settings.showBubble && isActive ? RefreshCoordinator.shared.clock.tick : nil
     }
 
     private func rebuildLines() {
-        guard settings.showBubble, isAnimating else { return }
+        guard settings.showBubble, isActive else { return }
         rotation.update(lines: BubbleComposer.lines(reminders: store.remindersState,
                                                     projects: projects.state,
                                                     now: Date()))

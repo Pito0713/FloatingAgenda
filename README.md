@@ -1,7 +1,7 @@
 # FloatingAgenda（懸浮行程）
 
 一張浮在所有視窗最上層的 macOS 卡片，同時顯示**今天的行事曆行程**與**今天的提醒事項**，
-外觀仿原生桌面小工具。也可以切成一隻像素小精靈，用對話泡泡提醒你今天的事。
+外觀仿原生桌面小工具。也可以縮成一張角色圖片，用對話泡泡提醒你今天的事。
 
 原生小工具（WidgetKit）只能放在桌面或通知中心、會被視窗蓋住，這個 App 用
 SwiftUI ＋ AppKit 的 `NSPanel`（floating level）做一般 App，所以能真的懸浮。
@@ -19,7 +19,7 @@ SwiftUI ＋ AppKit 的 `NSPanel`（floating level）做一般 App，所以能真
 |------|------|
 | **完整** | 一張卡片：標題、行程、提醒、排程、所有專案，全部攤開看詳情；超過螢幕高度就捲動 |
 | **收合** | 只剩兩列：行程（標題顯示「正在進行中」或「即將到來」）＋ 第一筆提醒，字級放大 1.25 倍 |
-| **角色** | 一隻 16×16 的像素小精靈，旁邊有對話泡泡；點它展開成完整卡片 |
+| **角色** | 一張固定的小貓圖片，旁邊有對話泡泡；點它展開成完整卡片 |
 
 ### 卡片內容
 
@@ -33,32 +33,33 @@ SwiftUI ＋ AppKit 的 `NSPanel`（floating level）做一般 App，所以能真
 
 ### 互動
 
-- 完整卡片與角色展開時，日期列固定在頂部。點行程、提醒、排程或專案標題可分別收起、展開。收起後仍顯示筆數，提醒另顯示逾期數
+- 完整卡片與角色展開時，日期列固定在頂部。點行程、提醒、排程或專案標題可分別收起、展開，切換模式與重開 App 都會記住。收起後仍顯示筆數，提醒另顯示逾期數
 - 行程起訖時間靠左排列，正在進行的行程會標示底色。展開的行程和提醒標題最多顯示三行，滑鼠停在文字上可看完整標題與細節
 - 日期列的山景依系統深淺色切換。收合時可直接拖曳日期列移動卡片
 - 點行程開行事曆 App、點提醒文字開提醒事項 App
 - 點提醒前面的圓圈勾選完成，**1.2 秒內再點一次可以取消**
-- 卡片固定寬 320pt、高度隨內容伸縮且上緣不動、可拖曳且記住位置、透明度 30–100%
+- 卡片寬 320pt、高度隨內容伸縮且上緣不動、可拖曳且記住位置、透明度 30–100%
+- 「設定 → 外觀 → 寬版雙欄」把排程與專案移到右欄（寬 632pt），內容多時少捲動。預設關閉，沒有排程和專案時維持單欄
 - 點卡片不會搶走目前 App 的焦點
 
 ### 角色模式
 
-- **心情**：有逾期的事或專案卡住 → 橘、今天還有事 → 藍、全部清空 → 綠、讀不到資料 → 灰
-- **動畫**：4 fps 逐格動畫與眨眼；開啟系統的「減少動態效果」就不彈跳；面板隱藏或螢幕睡眠時停止
-- **對話泡泡**依序輪播逾期 → 今天到期 → 卡住的專案 → 專案待辦 → 總結，每則 10 秒，滑鼠停住暫停。在「設定 → 外觀」可關閉
-- **展開**：點小精靈或泡泡展開成完整卡片；點標題列的小精靈或右鍵選單「收回」收回
-- **皮膚**：可以換成自己畫的角色，見下方「自製角色」
+- **對話泡泡**依序輪播逾期 → 今天到期 → 卡住的專案 → 專案待辦 → 總結，每則 10 秒，滑鼠停住暫停。在「設定 → 外觀」可關閉或調不透明度
+- **展開**：點圖片或泡泡展開成完整卡片；點標題列的圖片或右鍵選單「收回」收回
+- **大小**：「設定 → 外觀 → 角色大小」可調 75–200%，右下角不動
+- **圖片**：內嵌在 `CharacterPicture.swift`，沒有動畫。原圖由 `scripts/draw-wizard-cat.py` 畫出（`happy-0.png`）
 
 ### 選單列與設定
 
-點巫師帽圖示可以顯示或隱藏懸浮窗、切換模式、執行已加入的快速啟動項目、重新整理與結束。
+選單列的巫師帽圖示帶一個小圓點：有逾期的事或專案卡住 → 橘、今天還有事 → 藍、全部清空 → 綠、讀不到資料 → 灰。
+點圖示可以顯示或隱藏懸浮窗、切換模式、執行已加入的快速啟動項目、重新整理與結束。
 同步失敗時，點錯誤提示會直接開啟「行程同步」。
 
 點「設定…」開啟獨立視窗。設定即時生效，⌘W 關閉視窗後懸浮卡片仍會運作。再次開啟會回到上次的頁面。
 
 | 頁面 | 功能 |
 |------|------|
-| 外觀 | 顯示模式、整窗透明度、自訂配色、角色泡泡、皮膚選擇與重新掃描 |
+| 外觀 | 顯示模式、整窗透明度、寬版雙欄、自訂配色、角色大小、對話泡泡與不透明度 |
 | 專案 | 完整模式的專案區開關、依名稱或資料夾搜尋並逐一勾選專案 |
 | 行事曆與提醒 | 按帳號選擇要顯示的行事曆與提醒清單 |
 | 行程同步 | 自動轉提醒、手動覆蓋、複製到其他行事曆、執行結果 |
@@ -71,7 +72,7 @@ SwiftUI ＋ AppKit 的 `NSPanel`（floating level）做一般 App，所以能真
 點色塊開啟[系統選色器](https://developer.apple.com/documentation/swiftui/colorpicker)，
 也能輸入六位 HEX，例如 `#167A81`。輸入完整才會自動套用，未完成的色碼離開欄位後會回復。
 
-- 主標題、內文、提示文字、強調色、警告色、背景色都可單獨調整。角色泡泡沿用內文與自訂底色，行事曆色條、提醒圓圈與角色皮膚保留原色。
+- 主標題、內文、提示文字、強調色、警告色、背景色都可單獨調整。角色泡泡沿用內文與自訂底色，行事曆色條、提醒圓圈與角色圖片保留原色。
 - 「底色不透明度」控制毛玻璃上的顏色濃度。只有「整窗透明度」會讓整張卡片連文字一起變淡。
 - 預覽使用範例資料。文字與預覽底色對比低於 [4.5:1](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) 會提醒，實際效果也受桌布和透明度影響。
 - 每列右側的回轉箭頭還原該色。「還原淺色」或「還原深色」同時重設該套的六種顏色與底色不透明度，保留另一套。
@@ -177,7 +178,7 @@ App 會唯讀掃描 `~/.agent-sessions/<專案>/latest.md` 這種交接文件，
 交接落後時附「· 交接落後 N commits」。點這一行打開報告。燈號與進度條仍然只看 `latest.md`。
 
 從「設定 → 專案」的「選擇專案」清單，逐一勾選要顯示的專案。括號內是勾選數與專案總數。
-取消勾選會隱藏完整卡片與角色展開卡片中的該專案，角色泡泡、心情和選單列狀態點也會略過它。
+取消勾選會隱藏完整卡片與角色展開卡片中的該專案，角色泡泡和選單列狀態點也會略過它。
 再次勾選就能恢復。設定依資料夾名稱保存，新增的專案預設顯示，交接文件維持唯讀。
 
 完整模式另有「顯示專案待辦」總開關。關閉只會收起完整卡片的專案區，個別選擇會保留。
@@ -195,93 +196,6 @@ plist（App 自動安裝的排程都用自家的反向網域，所以不會混�
   也可以在「點擊動作」取消勾選個別排程（例如常駐型的 App），只從卡片上拿掉
 - **只讀不寫**：只讀 plist 與跑 `launchctl print`，不會 load／unload／觸發排程
 - 卡片只查顯示中的排程。收合、角色待機、關閉排程區或隱藏面板時暫停例行查詢。開啟排程設定頁或手動刷新會查全部，回到卡片時按需要補查
-
-## 自製角色
-
-角色模式的小精靈可以換成自己畫的。皮膚放在：
-
-```
-~/Library/Application Support/FloatingAgenda/Skins/<你的皮膚名稱>/
-```
-
-從「設定 → 外觀 → 打開資料夾…」可以直接開啟（資料夾不存在會先建立）。
-
-### 資料夾結構
-
-```
-Skins/my-cat/
-├── skin.json
-├── happy-0.png    happy-1.png
-├── busy-0.png     busy-1.png
-├── worried-0.png  worried-1.png
-├── sleepy-0.png
-└── blink.png          # 選用；沒有就不眨眼
-```
-
-### skin.json
-
-```json
-{
-  "formatVersion": 1,
-  "name": "我的貓",
-  "pixelSize": 16,
-  "fps": 4,
-  "frames": {
-    "happy":   ["happy-0.png", "happy-1.png"],
-    "busy":    ["busy-0.png", "busy-1.png"],
-    "worried": ["worried-0.png", "worried-1.png"],
-    "sleepy":  ["sleepy-0.png"]
-  },
-  "blink": "blink.png"
-}
-```
-
-四種心情的意思：`worried` 有逾期的事或專案卡住、`busy` 今天還有事、
-`happy` 全部清空、`sleepy` 讀不到資料。
-
-### 互動（選用）
-
-`skin.json` 加上 `interactions`，角色就會對滑鼠有反應。每段各自宣告 `fps`，沒列的片段會跳過：
-
-```json
-"interactions": {
-  "pet": { "fps": 5, "frames": ["pet-0.png", "pet-1.png"] }
-}
-```
-
-| 名稱 | 什麼時候播 |
-|------|------------|
-| `approach` → `attentive` | 滑鼠移上來播一次，停在身上時循環 |
-| `pet` | 在頭上左右來回摸，播一次 |
-| `lift` → `held` | 拎起來播一次，拖著走時循環 |
-| `drop` | 放下時播一次 |
-
-播完會回到當下的心情。點一下展開、右鍵選單照舊。
-
-### 巫師帽小貓
-
-`python3 scripts/draw-wizard-cat.py`（需要 Pillow）會把一隻會互動的小貓畫進皮膚資料夾，
-可以直接用，也可以當自製皮膚的範例。
-
-### 規則
-
-| 項目 | 限制 |
-|------|------|
-| `formatVersion` | 必須是 `1` |
-| `pixelSize` | 8–64。每張圖的尺寸要**剛好**是 `pixelSize × pixelSize` |
-| `fps` | 1–12 |
-| `frames` | 四種心情都要有，每種至少 1 格 |
-| 圖片格式 | PNG |
-| 檔名 | 只能是同一個資料夾裡的檔案。不接受 `/`、`..`，也不跟隨指到資料夾外面的捷徑 |
-| `interactions` | 選用。名稱只能是上表那六個，每段至少 1 格、`fps` 1–12 |
-| 大小 | `skin.json` 最大 64KB、單張圖片最大 256KB、一個皮膚最多 64 張圖（含互動）；最多讀 32 個皮膚 |
-
-**任何一條不符合，那個皮膚就不會出現在選單裡，App 不會因此出錯。**
-用 `--dump` 的 `== Skins ==` 區段可以看到每個皮膚是有效還是無效、以及無效的原因。
-
-啟動時會掃描皮膚資料夾。放進新皮膚後，點「設定 → 外觀 → 重新掃描」。
-
-渲染一律用最近鄰插值放大到 64pt，所以像素會是銳利的方塊，不會被模糊化。
 
 ## 疑難排解
 
@@ -318,12 +232,7 @@ defaults delete io.github.pito0713.floatingagenda
 
 行程列與提醒列會吃掉點擊（因為要能點開原生 App 與勾選）。
 **完整模式**請從標題區、卡片邊緣的留白、或提醒區的空白處拖曳。
-**收合模式**從頂部那條拖曳條拖。**角色模式**直接拖小精靈（移動超過 3pt 才算拖曳，否則算點擊）。
-
-### 角色模式按 Esc 收不回來
-
-已知限制。面板刻意不搶焦點（點它不會讓你正在用的 App 失去焦點），
-代價是一般情況下收不到鍵盤事件。請點標題列的小精靈，或用右鍵選單的「收回」。
+**收合模式**從頂部那條拖曳條拖。**角色模式**直接拖圖片（移動超過 3pt 才算拖曳，否則算點擊）。
 
 ## 開發
 
@@ -339,13 +248,22 @@ FLOATING_PERF_SAMPLES=100 swift test -c release --filter ProjectRefreshTests
 
 - EventKit 寫入抽成 `ReminderWriter` protocol，測試注入 `SpyReminderWriter` 只記錄呼叫
 - 設定層抽成 `SettingsStore` protocol，測試用 `InMemorySettingsStore`
-- 皮膚與專案掃描的測試一律在暫存目錄進行，測完刪除
+- 專案掃描的測試一律在暫存目錄進行，測完刪除
 
 涵蓋範圍：日期與到期文案、排序、收合挑選、設定讀寫與遷移、**勾選完成的整條路徑**
 （1.2 秒緩衝、取消、權限被撤時拒寫）、面板錨點與幾何、`latest.md` 解析與專案掃描、
-專案區與卡片排版、review 狀態解析、展開卡片的捲動、心情判定、像素角色、動畫、對話泡泡、皮膚驗證、選單列圖示。
+專案區與卡片排版、review 狀態解析、展開卡片的捲動、心情判定、角色圖片與滑鼠、對話泡泡、選單列圖示、
+切換模式後保留畫面與收起狀態。
 
 `PanelAnchorTests` 裡有一個測試需要接兩個螢幕，只有一個螢幕時會自動略過。
+
+量測展開、收合、滑鼠進出與待機的成本（約 1 分鐘，在暫存副本進行，不改原始碼）：
+
+```bash
+bash scripts/performance/ui-baseline.sh [另一份原始碼的資料夾]
+```
+
+改介面效能的流程見 [`docs/playbooks/ui-performance.md`](docs/playbooks/ui-performance.md)。
 
 ### 開發輔助指令
 
@@ -353,14 +271,14 @@ FLOATING_PERF_SAMPLES=100 swift test -c release --filter ProjectRefreshTests
 build/FloatingAgenda.app/Contents/MacOS/FloatingAgenda --dump
 # 只用現有授權，不請求權限，不啟動每日同步
 # 唯讀印出：授權狀態、行事曆與提醒清單（含 ID／來源／是否隱藏）、今天的行程、今天的提醒、
-# ~/.agent-sessions 底下各專案的進度，以及皮膚資料夾裡每個皮膚是否有效
+# ~/.agent-sessions 底下各專案的進度
 #
 # ⚠️ 輸出包含你真實的行程、提醒與專案內容，**不會自動去識別化**。
 #    貼到 issue、聊天室或任何公開的地方之前請先自行檢查
 
 build/FloatingAgenda.app/Contents/MacOS/FloatingAgenda --snapshot /tmp/fa
 # 用 mock 資料輸出 PNG（scale 2），不讀取也不寫入任何真實資料。
-# 每張都有 -light / -dark 兩個版本（char-sprites 除外）：
+# 每張都有 -light / -dark 兩個版本：
 #   /tmp/fa-light|dark.png              完整卡片
 #   /tmp/fa-ticker-*.png                卡片 ＋ 專案區（含 review 狀態）
 #   /tmp/fa-tomorrow-*.png              今天沒有行程時預告明天
@@ -368,10 +286,10 @@ build/FloatingAgenda.app/Contents/MacOS/FloatingAgenda --snapshot /tmp/fa
 #   /tmp/fa-settings-schedules-*.png    設定中的排程動作
 #   /tmp/fa-collapsed-*.png             收合模式（另有 -upcoming、-empty 變體）
 #   /tmp/fa-permission|failed|writefail-*.png  缺權限、讀取失敗、勾選寫入失敗
-#   /tmp/fa-char-<心情>-*.png           角色模式四種心情
+#   /tmp/fa-two-column-*.png            寬版雙欄
+#   /tmp/fa-char-light|dark.png         角色模式的圖片
 #   /tmp/fa-char-bubble-*.png           角色 ＋ 對話泡泡
 #   /tmp/fa-char-expanded-*.png         角色展開成卡片
-#   /tmp/fa-char-sprites.png            內建角色的所有格子
 ```
 
 ### 設計原則
@@ -401,9 +319,12 @@ build/FloatingAgenda.app/Contents/MacOS/FloatingAgenda --snapshot /tmp/fa
 | `scheduleOpenCommands` | [String: [String]] | 無 | 點排程列時要執行的指令，key 是排程的 Label，value 是「執行檔絕對路徑 ＋ 參數」。通常從「設定 → 排程」選檔案設定；要帶參數時用 `defaults write io.github.pito0713.floatingagenda scheduleOpenCommands -dict-add local.my-job '("/usr/bin/python3", "/path/to/script.py", "--flag")'` |
 | `quickLaunchItems` | [[String: Any]] | 無 | 選單列快速啟動的項目，照順序；每項是 `name`（String）＋ `command`（執行檔絕對路徑 ＋ 參數）。從「設定 → 快速啟動 → 新增…」選檔案加入 |
 | `showBubble` | Bool | `true` | 角色模式要不要顯示對話泡泡 |
-| `characterSkinID` | String | `builtin.pixel` | 選用的角色皮膚。外部皮膚是 `skin.<資料夾名稱>`；找不到就退回內建角色 |
+| `characterScale` | Double | `1.0` | 角色圖片的倍率，讀寫都夾限在 0.75–2.0 |
+| `bubbleOpacity` | Double | `1.0` | 泡泡的不透明度，與 `opacity` 相乘，夾限在 0.2–1.0 |
+| `collapsedSections` | [String] | `[]` | 收起的區塊：`events`／`reminders`／`schedules`／`projects` |
+| `twoColumnCard` | Bool | `false` | 寬版雙欄 |
 | `panelTopLeftX` / `panelTopLeftY` | Double | 無 | 卡片左上角座標，兩者缺一即視為沒有記錄 |
-| `characterBottomRightX` / `characterBottomRightY` | Double | 無 | 角色模式小精靈的**右下角**，與卡片的位置分開存 |
+| `characterBottomRightX` / `characterBottomRightY` | Double | 無 | 角色圖片的**右下角**，與卡片的位置分開存 |
 | `characterTopRightX` / `characterTopRightY` | Double | 無 | **舊版遺留**。第一次啟動新版時換算成 `characterBottomRight`，保留不刪 |
 | `panelCollapsed` | Bool | `false` | **舊版遺留**。第一次啟動新版時轉成 `displayMode`，保留不刪（方便退回舊版） |
 
@@ -417,10 +338,12 @@ FloatingAgenda/
 ├── Resources/Info.plist     LSUIElement、bundle id、4 個權限說明
 ├── scripts/
 │   ├── build.sh             swift build → 組 .app → ad-hoc 簽章
-│   └── install.sh           關舊行程 → 複製到 ~/Applications → 啟動
+│   ├── install.sh           關舊行程 → 複製到 ~/Applications → 啟動
+│   └── performance/         介面效能量測
+├── docs/playbooks/          可重複使用的做法
 ├── docs/verification/       每個里程碑的逐條驗證紀錄
 ├── Tests/FloatingAgendaTests/
-└── Sources/FloatingAgenda/  約 5,800 行
+└── Sources/FloatingAgenda/  約 8,500 行
 ```
 
 ### Sources/FloatingAgenda
@@ -455,13 +378,11 @@ FloatingAgenda/
 | `ScheduleStore.swift` / `ScheduleCatalog.swift` | 重用未變更的 plist 定義，按顯示需求查詢即時狀態、處理排程點擊 |
 | `QuickLaunch.swift` | 選單列快速啟動的項目與「選了檔案要怎麼執行」 |
 | **Character/** | |
-| `Mood.swift` | 心情判定（純函式） |
-| `PixelSprite.swift` / `BuiltinCharacter.swift` | 用字元格定義的內建像素角色 |
-| `Skin.swift` | 皮膚型別與 `SkinLoader`（外部皮膚的載入與驗證） |
-| `CharacterAnimation.swift` | 逐格、眨眼、彈跳的純計算 |
-| `CharacterInteraction.swift` | 靠近、摸頭、拎起、放下的狀態機 |
-| `CharacterHostView.swift` | 正式 App 裡的小精靈：NSView 自己繪圖、計時、處理點擊與拖曳 |
-| `CharacterView.swift` | 小精靈的靜態畫面，只給 `--snapshot` 用 |
+| `Mood.swift` | 選單列小圓點的狀態判定（純函式） |
+| `CharacterPicture.swift` | 內嵌的固定圖片 |
+| `CharacterHostView.swift` | App 裡的角色圖片：畫圖、點擊、拖曳、右鍵 |
+| `CharacterView.swift` | 同一張圖的 SwiftUI 版，給標題列與 `--snapshot` 用 |
+| `BubblePulse.swift` | 泡泡換頁的節拍，看不到泡泡時停止 |
 | `BubbleComposer.swift` / `BubbleView.swift` | 對話泡泡的輪播清單與畫面 |
 | **Views/** | |
 | `WidgetView.swift` | 卡片根視圖，分派完整／收合模式 |
@@ -488,6 +409,7 @@ FloatingAgenda/
 
 | 版本 | 日期 | 里程碑 | 變更摘要 |
 |------|------|--------|---------|
+| 0.18.0 | 2026-12-25 | 固定圖片與切換加速 | 小精靈的動畫、互動與皮膚系統移除，改成一張固定的小貓圖片（使用者要求），點擊展開、拖曳、右鍵、泡泡保留。每種顯示狀態保留自己的畫面：展開 88 → 28 ms、收合 → 完整 67 → 28 ms、角色待機 0.317% → 0.010% 單核心；開 App 後首次展開慢約 1 成。收起的區塊會記住；新增寬版雙欄（預設關）、角色大小、泡泡不透明度；移除 Esc 收回。新增 `scripts/performance/ui-baseline.sh` 與 `docs/playbooks/ui-performance.md`。測試 479 → 402（減少的隨動畫、互動、皮膚移除） |
 | 0.17.0 | 2026-12-23 | 更新效能與卡片改版 | 專案與 review 改用 FSEvents 監看，交接檔寫入後約 0.05 秒更新（原本最多等 60 秒），沒變的檔案不重讀；`RefreshCoordinator` 統一每分鐘更新與睡眠喚醒，只查看得到的排程。卡片換成固定日期列加深淺色山景，行程時間靠左並標示進行中，標題最多三行。「設定 → 外觀 → 自訂配色」可改六種顏色，深淺色分開。新增巫師帽小貓皮膚與角色互動。紀錄見 `docs/verification/` 的三份 `20261223` 文件。測試 429 → 479 |
 | 0.16.0 | 2026-12-14 | 複製行程到 Google | 選單列新增「每天複製行程到 [行事曆]」（預設不複製，使用者要求）：每天 8:30 後一次（`EventCopySync.shouldAutoRun`，記 `lastEventCopyDay`）把今天的行程複製到選定的可寫入行事曆（通常是經網際網路帳號加入的 Google），另有「立即複製今天的行程」。複本備註帶 `[floatingagenda-copy:<EventItem.id>]`，`EventCopySync.plan` 對齊今天的複本（新增／更新／刪除，同 key 多筆只留一筆）；來源排除目標帳號的行事曆與複本本身。新增 `--copy-events [--dry-run]`。App 新增第三條寫入路徑（只動自己的複本）。測試 411 → 416 |
 | 0.15.0 | 2026-11-30 | 手動覆蓋轉換 | 選單列新增「立即轉換今天的行程（覆蓋）…」（使用者要求）：NSAlert 確認後 `EventKitEventReminderSync.run(overwrite: true)` 刪掉今天轉過的提醒（`EventReminderSync.shouldReplace`：本 App 的 url，且 key 是今天的行程或到期日在今天）再全部重建，成功也記 `lastEventsToRemindersDay`。另外要轉的行程改成今天的全部行程，已結束的也照轉（自動與手動都適用，使用者要求）。App 的提醒寫入路徑多了刪除（只限「行程」清單裡今天轉出來的）。測試 410 → 411 |

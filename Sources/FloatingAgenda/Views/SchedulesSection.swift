@@ -16,6 +16,8 @@ struct SchedulesSection: View {
     /// 有設定點擊指令的排程（`AppSettings.scheduleOpenCommands`）。
     /// 這些列的右邊會多一個箭頭，讓人知道點了會開東西而不是開 log
     var actionableIDs: Set<String> = []
+    /// 雙欄時排在右欄最上面的那一塊不畫分隔線，標題才會和左欄對齊
+    var showsDivider = true
     /// 點一列：有指令跑指令，沒有就開 log。snapshot 傳空實作
     var onOpen: (ScheduleItem) -> Void = { _ in }
 
@@ -23,9 +25,11 @@ struct SchedulesSection: View {
         if case .loaded(let items, let total) = state, !items.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 // 分隔線跟著整塊一起消失，理由同 ProjectsSection.container
-                Divider()
-                    .padding(.bottom, 2)
-                    .allowsHitTesting(false)
+                if showsDivider {
+                    Divider()
+                        .padding(.bottom, 2)
+                        .allowsHitTesting(false)
+                }
                 AgendaSectionHeader(section: .schedules, title: "排程", count: "\(total) 個",
                                     isExpanded: $isExpanded)
                 if isExpanded {

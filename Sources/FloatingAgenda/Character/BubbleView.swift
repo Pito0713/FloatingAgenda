@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 小精靈左邊的對話泡泡（M9 計畫 §4.2、§4.4）。
+/// 角色圖片左邊的對話泡泡（M9 計畫 §4.2、§4.4）。
 ///
 /// 這個 View **不認識任何 store**：要顯示的那一行由外面注入，
 /// `--snapshot` 才能用固定文字渲染。
@@ -11,6 +11,8 @@ struct BubbleView: View {
     /// App 內用毛玻璃（半透明），snapshot 用不透明底色——
     /// `ImageRenderer` 畫不出 `NSVisualEffectView`（與卡片同一個理由）
     var background: CardBackground = .blur
+    /// 泡泡自己的不透明度，與整窗透明度相乘。角色圖片不受影響
+    var opacity: Double = 1
     /// 滑鼠停在泡泡上時暫停輪播（§4.2）
     var onHoverChange: (Bool) -> Void = { _ in }
 
@@ -50,6 +52,7 @@ struct BubbleView: View {
                     .allowsHitTesting(false)
             )
             .onHover(perform: onHoverChange)
+            .opacity(opacity)
     }
 
     /// 由高度上限換算出來的行數上限。
@@ -87,10 +90,10 @@ struct BubbleView: View {
 }
 
 extension VerticalAlignment {
-    /// 讓**泡泡的底部**對齊**小精靈的垂直中線**（M9，使用者 2026-09-23 定案）。
+    /// 讓**泡泡的底部**對齊**角色圖片的垂直中線**（M9，使用者 2026-09-23 定案）。
     ///
     /// SwiftUI 內建的 `.top`／`.center`／`.bottom` 都做不到「兩邊各取不同的基準線」，
-    /// 只有自訂 `AlignmentID` 可以：泡泡回報自己的 `.bottom`、小精靈回報自己的 `.center`，
+    /// 只有自訂 `AlignmentID` 可以：泡泡回報自己的 `.bottom`、角色圖片回報自己的 `.center`，
     /// HStack 就會把這兩條線對在一起。
     private enum BubbleBottomToCharacterCenter: AlignmentID {
         static func defaultValue(in context: ViewDimensions) -> CGFloat {

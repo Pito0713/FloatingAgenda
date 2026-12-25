@@ -129,20 +129,4 @@ final class MoodTests: XCTestCase {
         let item = Fixture.reminder("沒有到期日", due: nil, dueHasTime: false)
         XCTAssertEqual(decide(reminders([item]), projects([])), .happy)
     }
-
-    // MARK: - 顯示屬性
-
-    func testOnlySleepyStopsMoving() {
-        XCTAssertFalse(Mood.sleepy.isAnimated, "睡著就不該彈跳")
-        for mood in Mood.allCases where mood != .sleepy {
-            XCTAssertTrue(mood.isAnimated)
-        }
-    }
-
-    func testOnlyWorriedShakes() {
-        XCTAssertTrue(Mood.worried.shakes)
-        for mood in Mood.allCases where mood != .worried {
-            XCTAssertFalse(mood.shakes, "\(mood) 應該是彈跳不是抖動")
-        }
-    }
 }

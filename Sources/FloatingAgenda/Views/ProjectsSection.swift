@@ -24,6 +24,8 @@ struct ProjectsSection: View {
     /// 完整模式這一塊是附帶的，沒有交接紀錄的人整塊消失才對——
     /// 否則每個沒用過 `~/.agent-sessions` 的人卡片下面都會掛一行「還沒有任何交接紀錄」
     var showsStatusNotes = true
+    /// 雙欄時排在右欄最上面的那一塊不畫分隔線，標題才會和左欄對齊
+    var showsDivider = true
     /// 點專案名稱。snapshot 傳空實作
     var onOpen: (ProjectItem) -> Void = { _ in }
     /// 點 review 狀態那一列。snapshot 傳空實作
@@ -62,9 +64,11 @@ struct ProjectsSection: View {
     /// 下緣補 2pt，讓它與上面「行程／提醒」之間的 10pt 間距一致
     private func container<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Divider()
-                .padding(.bottom, 2)
-                .allowsHitTesting(false)
+            if showsDivider {
+                Divider()
+                    .padding(.bottom, 2)
+                    .allowsHitTesting(false)
+            }
             content()
         }
     }

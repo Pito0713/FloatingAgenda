@@ -7,6 +7,9 @@ private extension NSRect {
 /// 卡片版面常數（PLAN §4.1、§4.2）
 enum PanelMetrics {
     static let width: CGFloat = 320
+    /// 雙欄的欄距與總寬，每欄內容寬度和單欄相同
+    static let columnGap: CGFloat = 24
+    static let twoColumnWidth: CGFloat = width * 2 - padding * 2 + columnGap
     static let cornerRadius: CGFloat = 22
     static let padding: CGFloat = 16
     /// 螢幕邊界留白（預設位置用）
@@ -15,7 +18,7 @@ enum PanelMetrics {
     static let initialHeight: CGFloat = 200
     /// 收合模式頂部的專用拖曳區高度（PLAN §4.10）
     static let collapsedDragStripHeight: CGFloat = 24
-    /// 角色模式：小精靈 64×64pt（16×16 像素格，每格 4pt；M9 計畫 §4.2）
+    /// 角色模式：固定圖片 64×64pt，實際大小再乘上 `AppSettings.characterScale`
     static let characterSize: CGFloat = 64
     /// 角色四周的留白。面板大小＝看得到的內容大小，這段邊距留給角色自己畫的陰影
     static let characterPadding: CGFloat = 8
@@ -26,10 +29,10 @@ enum PanelMetrics {
 /// 完整與收合模式用**左上角**：寬度固定，高度隨內容變，使用者拖曳時抓的也是那一角。
 ///
 /// 角色模式用**右下角**。計畫 §5.4 原本寫右上角，但那是在泡泡還沒做出來時定的：
-/// 泡泡在小精靈左邊、底部對齊小精靈中線，於是**小精靈的右下角永遠就是面板的右下角**
-/// （泡泡高度 ≥ 小精靈的一半，所以面板上緣一定由泡泡決定）。
-/// 錨在右上角的話，泡泡一換行面板高度就變，底部跟著位移，小精靈就會上下跑
-/// （使用者 2026-09-23 實測回報）。錨在右下角，小精靈才真的釘在定點。
+/// 泡泡在角色圖片左邊、底部對齊角色圖片中線，於是**角色圖片的右下角永遠就是面板的右下角**
+/// （泡泡高度 ≥ 角色圖片的一半，所以面板上緣一定由泡泡決定）。
+/// 錨在右上角的話，泡泡一換行面板高度就變，底部跟著位移，角色圖片就會上下跑
+/// （使用者 2026-09-23 實測回報）。錨在右下角，角色圖片才真的釘在定點。
 enum PanelAnchor {
     case topLeft
     case topRight

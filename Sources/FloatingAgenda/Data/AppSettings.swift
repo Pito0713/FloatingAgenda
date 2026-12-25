@@ -39,6 +39,9 @@ final class AppSettings {
     static let shared = AppSettings()
 
     static let opacityRange: ClosedRange<Double> = 0.3...1.0
+    static let characterScaleRange: ClosedRange<Double> = 0.75...2.0
+    /// 下限 0.2：再低就看不清字，要關掉有「顯示對話泡泡」開關
+    static let bubbleOpacityRange: ClosedRange<Double> = 0.2...1.0
 
     private enum Key {
         static let panelVisible = "panelVisible"
@@ -55,7 +58,10 @@ final class AppSettings {
         static let characterBottomRightX = "characterBottomRightX"
         static let characterBottomRightY = "characterBottomRightY"
         static let showBubble = "showBubble"
-        static let characterSkinID = "characterSkinID"
+        static let characterScale = "characterScale"
+        static let bubbleOpacity = "bubbleOpacity"
+        static let collapsedSections = "collapsedSections"
+        static let twoColumnCard = "twoColumnCard"
         static let hiddenProjectIDs = "hiddenProjectIDs"
         static let showProjectTicker = "showProjectTicker"
         static let showSchedules = "showSchedules"
@@ -83,9 +89,23 @@ final class AppSettings {
         }
     }
 
+    /// 使用者收起的卡片區塊。存「收起的」，以後新增的區塊才會預設展開
+    private(set) var collapsedSections: Set<CardSection> {
+        didSet {
+            guard collapsedSections != oldValue else { return }
+            defaults.set(collapsedSections.map(\.rawValue).sorted(), forKey: Key.collapsedSections)
+        }
+    }
+
+    func setExpanded(_ expanded: Bool, for section: CardSection) {
+        if expanded { collapsedSections.remove(section) } else { collapsedSections.insert(section) }
+    }
+
     init(defaults: any SettingsStore = UserDefaults.standard) {
         self.defaults = defaults
         cardThemes = CardThemes(stored: defaults.object(forKey: Key.cardThemes))
+        collapsedSections = Set((defaults.stringArray(forKey: Key.collapsedSections) ?? [])
+            .compactMap(CardSection.init(rawValue:)))
         defaults.register(defaults: [
             Key.panelVisible: true,
             Key.opacity: 1.0,
@@ -264,24 +284,45 @@ final class AppSettings {
         }
     }
 
-    /// 角色模式要不要顯示對話泡泡（M9 計畫 §4.4）。關掉只剩小精靈，心情照樣會變
+    /// 排程與專案放到右欄，減少捲動。預設關閉
+    var twoColumnCard: Bool {
+        get { defaults.bool(forKey: Key.twoColumnCard) }
+        set { defaults.set(newValue, forKey: Key.twoColumnCard) }
+    }
+
+    /// 角色圖片的縮放倍率
+    var characterScale: Double {
+        get { number(forKey: Key.characterScale, in: Self.characterScaleRange, default: 1) }
+        set { defaults.set(Self.clamp(newValue, to: Self.characterScaleRange, default: 1), forKey: Key.characterScale) }
+    }
+
+    /// 泡泡自己的不透明度，與整窗的 `opacity` 相乘
+    var bubbleOpacity: Double {
+        get { number(forKey: Key.bubbleOpacity, in: Self.bubbleOpacityRange, default: 1) }
+        set { defaults.set(Self.clamp(newValue, to: Self.bubbleOpacityRange, default: 1), forKey: Key.bubbleOpacity) }
+    }
+
+    /// 缺值或型別不對回預設值，不要把 `double(forKey:)` 的 0.0 當成使用者選的
+    private func number(forKey key: String, in range: ClosedRange<Double>, default fallback: Double) -> Double {
+        guard let stored = defaults.object(forKey: key) as? NSNumber else { return fallback }
+        return Self.clamp(stored.doubleValue, to: range, default: fallback)
+    }
+
+    /// NaN 要先擋掉：`min`/`max` 對 NaN 的比較全是 false，會原封不動穿過去
+    private static func clamp(_ value: Double, to range: ClosedRange<Double>, default fallback: Double) -> Double {
+        value.isFinite ? min(max(value, range.lowerBound), range.upperBound) : fallback
+    }
+
+    /// 角色模式要不要顯示對話泡泡（M9 計畫 §4.4）。關掉只剩角色圖片
     var showBubble: Bool {
         get { defaults.bool(forKey: Key.showBubble) }
         set { defaults.set(newValue, forKey: Key.showBubble) }
     }
 
-    /// 使用者選的皮膚（M9 計畫 §4.6）。
-    /// 啟動時找不到那個皮膚就退回內建角色——這個退回由 `PanelController` 處理，
-    /// 設定本身只忠實保存使用者選過什麼，不要幫他改掉
-    var characterSkinID: String {
-        get { (defaults.object(forKey: Key.characterSkinID) as? String) ?? BuiltinCharacter.id }
-        set { defaults.set(newValue, forKey: Key.characterSkinID) }
-    }
-
     /// 角色模式的面板**右下角**（2026-09-23 起）。
     ///
-    /// 泡泡在小精靈左邊、底部對齊小精靈中線，所以小精靈的右下角就是面板的右下角——
-    /// 錨在這裡小精靈才會釘在定點，不會隨泡泡換行而上下跑。
+    /// 泡泡在角色圖片左邊、底部對齊角色圖片中線，所以角色圖片的右下角就是面板的右下角——
+    /// 錨在這裡角色圖片才會釘在定點，不會隨泡泡換行而上下跑。
     /// 舊的 `characterTopRight` 保留不刪，第一次啟動新版時由 `PanelController` 換算過來
     var characterBottomRight: CGPoint? {
         get {
@@ -305,7 +346,7 @@ final class AppSettings {
     /// 角色模式的面板右上角（**舊版遺留**，2026-09-23 起改存右下角）。
     ///
     /// 與 `panelTopLeft` 分開存（計畫 §5.5）：角色模式的面板寬高都會隨內容變，
-    /// 靠右上角定位泡泡往左長、卡片往左下長，小精靈才不會跳。
+    /// 靠右上角定位泡泡往左長、卡片往左下長，角色圖片才不會跳。
     /// 兩個座標缺一即視為沒有記錄。
     var characterTopRight: CGPoint? {
         get {
