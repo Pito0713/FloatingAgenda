@@ -2,24 +2,18 @@ import AppKit
 import EventKit
 import Observation
 
-/// EventKit 權限、讀取、變更監聽、篩選，以及開啟原生 App。
-///
-/// ⚠️ **本型別是唯一會觸發寫入使用者資料的地方**，有兩條路徑：
-/// - `commitCompletion` 呼叫 `ReminderWriter.markCompleted`，實際寫入在 `EventKitReminderWriter`
-///   （見 `ReminderWriter.swift`）
-/// - `convertEventsToRemindersIfNeeded` 每天一次把今天的行程轉成提醒，實際寫入在
-///   `EventKitEventReminderSync`；選單列開關預設關閉（見 `EventReminderSync.swift`）
-/// - `copyEventsIfNeeded` 每天一次把今天的行程複製到選定的行事曆（通常是 Google），
-///   實際寫入在 `EventKitEventCopySync`；預設沒選目標（見 `EventCopySync.swift`）
-/// 本型別負責的是**要不要寫、什麼時候寫**的判斷，那些判斷有單元測試保護。
-/// 其餘所有 EventKit 呼叫都是唯讀。動這個檔案之前先讀 `PLAN.md` §8 的紅線。
+/// 維護畫面需要的狀態與勾選緩衝，唯讀查詢由 AgendaReader 處理。
+/// 每日同步只在 App 的完整刷新與手動操作執行，--dump 不建立此類別。
 @MainActor
 @Observable
 final class AgendaStore {
     static let shared = AgendaStore()
 
     /// 整個 App 只有一個 EKEventStore
-    @ObservationIgnored private let store = EKEventStore()
+    @ObservationIgnored private let store: EKEventStore
+    @ObservationIgnored private let reader: AgendaReader
+    @ObservationIgnored private let sync: DailySyncCoordinator
+    @ObservationIgnored private var lastAccess: AgendaAccess?
 
     private(set) var eventsState: SectionState<EventItem> = .loading
     /// 明天的行程。只在今天沒有行程時拿來預告（展開模式），讀不到就是空陣列
@@ -36,32 +30,16 @@ final class AgendaStore {
     @ObservationIgnored private let completionDelay: Duration
     /// 以下這些只在主執行緒與 deinit 碰到，不是 UI 狀態，不需要被觀察。
     /// deinit 是 nonisolated，所以要標 nonisolated(unsafe) 才能在裡面收尾。
-    /// 要連同註冊的 center 一起記下來：喚醒通知掛在 NSWorkspace 的 center，
-    /// 拿去 NotificationCenter.default 移除是無效操作，observer 會留著不放
-    @ObservationIgnored nonisolated(unsafe)
-    private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
-    @ObservationIgnored nonisolated(unsafe) private var refreshTimer: Timer?
+    @ObservationIgnored nonisolated(unsafe) private var changeObserver: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var debounceTask: Task<Void, Never>?
     /// 缺權限時的快速輪詢。只在缺權限期間存在，拿到權限就停
     @ObservationIgnored nonisolated(unsafe) private var permissionPollTask: Task<Void, Never>?
-    /// 提醒是非同步回來的，用世代編號丟掉過期結果
-    @ObservationIgnored private var reminderGeneration = 0
-    /// EventKit 回傳的不透明識別值；發出下一次查詢前取消前一次，
-    /// 避免過期查詢仍跑完整個讀取、轉換與排序
-    @ObservationIgnored private var reminderFetchIdentifier: Any?
-    /// 行程轉提醒是非同步的；跑完前別的 refresh 再進來不能重跑一次
-    @ObservationIgnored private var eventSyncInFlight = false
-    /// 最後一次行程轉提醒失敗的訊息，選單列開關底下顯示；成功就清掉
-    private(set) var eventSyncError: String?
-    /// 手動轉換的結果（「已建立 N 筆…」），選單列按鈕底下顯示
-    private(set) var eventSyncNotice: String?
-    /// 手動轉換跑的期間按鈕要停用
-    private(set) var eventSyncRunning = false
-    /// 以下是「複製行程到另一個行事曆」的狀態，跟行程轉提醒分開。
-    /// EventKit 寫入是同步呼叫，不需要「執行中」狀態
-    @ObservationIgnored private var copySyncInFlight = false
-    private(set) var copySyncError: String?
-    private(set) var copySyncNotice: String?
+
+    var eventSyncError: String? { sync.eventSyncError }
+    var eventSyncNotice: String? { sync.eventSyncNotice }
+    var eventSyncRunning: Bool { sync.eventSyncRunning }
+    var copySyncError: String? { sync.copySyncError }
+    var copySyncNotice: String? { sync.copySyncNotice }
     /// 可以當複製目標的行事曆（可寫入、非生日／訂閱），選單列的下拉選單用
     private(set) var copyTargetCalendars: [CalendarInfo] = []
 
@@ -87,14 +65,18 @@ final class AgendaStore {
     init(settings: AppSettings? = nil,
          writer: (any ReminderWriter)? = nil,
          completionDelay: Duration = AgendaStore.defaultCompletionDelay) {
-        self.settings = settings ?? .shared
+        let store = EKEventStore()
+        let settings = settings ?? .shared
+        self.store = store
+        self.settings = settings
+        self.reader = AgendaReader(store: store, settings: settings)
+        self.sync = DailySyncCoordinator(store: store, settings: settings)
         self.writer = writer ?? EventKitReminderWriter(store: store)
         self.completionDelay = completionDelay
     }
 
     deinit {
-        observers.forEach { $0.center.removeObserver($0.token) }
-        refreshTimer?.invalidate()
+        if let changeObserver { NotificationCenter.default.removeObserver(changeObserver) }
         debounceTask?.cancel()
         permissionPollTask?.cancel()
         errorDismissTask?.cancel()
@@ -118,11 +100,11 @@ final class AgendaStore {
     /// 「需要 X 存取權限」＋「打開系統設定」按鈕（比空白的載入中清楚得多），
     /// 同時啟動 3 秒輪詢；權限一到手就會自動補上資料。
     func start() async {
+        guard changeObserver == nil else { return }
         observeChanges()
-        startPeriodicRefresh()
         refresh()
         await requestAccessIfNeeded()
-        refresh()
+        update(.checkPermission)
     }
 
     private func requestAccessIfNeeded() async {
@@ -134,222 +116,73 @@ final class AgendaStore {
         }
     }
 
-    /// 只有 fullAccess 算通過。writeOnly／denied／restricted 都要顯示權限提示（PLAN §4.6）
-    private func hasFullAccess(to type: EKEntityType) -> Bool {
-        EKEventStore.authorizationStatus(for: type) == .fullAccess
-    }
-
     // MARK: - 讀取
 
+    enum Update {
+        case all, events, reminders, checkPermission
+
+        /// 篩選只影響單一區塊。若同時撤銷另一區的權限，立即完整校正以取消消失的勾選。
+        func scope(previous: AgendaAccess?, current: AgendaAccess) -> Update? {
+            guard previous == current else { return .all }
+            return self == .checkPermission ? nil : self
+        }
+    }
+
     func refresh(now: Date = Date()) {
-        reloadCalendarLists()
-        loadEvents(now: now)
-        loadReminders(now: now)
-        schedulePermissionPollIfNeeded()
-        convertEventsToRemindersIfNeeded(now: now)
-        copyEventsIfNeeded(now: now)
+        update(.all, now: now)
     }
 
-    // MARK: - 複製行程到另一個行事曆
-
-    /// 跟行程轉提醒一樣搭 refresh 的便車，8:30 後一天成功跑一次；失敗不記日期，下一輪重試
-    private func copyEventsIfNeeded(now: Date) {
-        let calendar = Formatting.calendar
-        guard !copySyncInFlight,
-              EventCopySync.shouldAutoRun(targetID: settings.eventCopyTargetCalendarID,
-                                          lastDay: settings.lastEventCopyDay,
-                                          now: now, calendar: calendar),
-              hasFullAccess(to: .event) else { return }
-        runEventCopy(now: now, manual: false)
+    private func update(_ request: Update, now: Date = Date()) {
+        let access = AgendaAccess.current
+        guard let scope = request.scope(previous: lastAccess, current: access) else { return }
+        if scope == .events { return loadEvents(now: now, access: access) }
+        if scope == .reminders { return loadReminders(now: now, access: access) }
+        lastAccess = access
+        loadEvents(now: now, access: access)
+        loadReminders(now: now, access: access)
+        schedulePermissionPollIfNeeded(access)
+        sync.runIfNeeded(now: now, access: access)
     }
 
-    /// 選單列「立即複製」：不看時間與今天跑過沒。只動帶標記的複本，所以不需要確認
-    func copyEventsNow(now: Date = Date()) {
-        guard !copySyncInFlight else { return }
-        runEventCopy(now: now, manual: true)
+    private func loadEvents(now: Date, access: AgendaAccess) {
+        let events = reader.readEvents(now: now, access: access)
+        if events.state != eventsState { eventsState = events.state }
+        if events.tomorrow != tomorrowEvents { tomorrowEvents = events.tomorrow }
+        if events.sources != calendars { calendars = events.sources }
+        if events.targets != copyTargetCalendars { copyTargetCalendars = events.targets }
     }
 
-    private func runEventCopy(now: Date, manual: Bool) {
-        let calendar = Formatting.calendar
-        copySyncInFlight = true
-        if manual { copySyncNotice = nil }
-        defer { copySyncInFlight = false }
-        do {
-            let result = try EventKitEventCopySync(store: store, settings: settings).run(now: now, dryRun: false)
-            settings.lastEventCopyDay = EventReminderSync.dayStamp(for: now, calendar: calendar)
-            copySyncError = nil
-            if manual {
-                let p = result.plan
-                copySyncNotice = "「\(result.targetTitle)」：新增 \(p.create.count)、更新 \(p.update.count)、刪除 \(p.delete.count) 筆"
-            }
-        } catch {
-            copySyncError = "複製行程失敗：\(error.localizedDescription)"
+    private func loadReminders(now: Date, access: AgendaAccess) {
+        let sources = reader.readReminders(now: now, access: access) { [weak self] state in
+            self?.setRemindersState(state)
         }
+        if sources != reminderLists { reminderLists = sources }
     }
 
-    // MARK: - 行程轉提醒
-
-    /// 搭 refresh 的便車：啟動、過午夜、睡眠喚醒、60 秒定時都會進來，
-    /// 但 `shouldAutoRun` 讓它一天只成功跑一次。失敗不記日期，下一輪 refresh 會重試
-    private func convertEventsToRemindersIfNeeded(now: Date) {
-        let calendar = Formatting.calendar
-        guard !eventSyncInFlight,
-              EventReminderSync.shouldAutoRun(enabled: settings.autoEventsToReminders,
-                                              lastDay: settings.lastEventsToRemindersDay,
-                                              now: now, calendar: calendar),
-              !needsAnyPermission else { return }
-
-        eventSyncInFlight = true
-        let sync = EventKitEventReminderSync(store: store, settings: settings)
-        Task { @MainActor [weak self] in
-            defer { self?.eventSyncInFlight = false }
-            do {
-                _ = try await sync.run(now: now, dryRun: false)
-                self?.settings.lastEventsToRemindersDay = EventReminderSync.dayStamp(for: now, calendar: calendar)
-                self?.eventSyncError = nil
-            } catch {
-                self?.eventSyncError = "行程轉提醒失敗：\(error.localizedDescription)"
-            }
+    /// 持續缺少一種權限時，只檢查授權狀態，不重查另一種資料。分鐘校正不重設輪詢時間。
+    private func schedulePermissionPollIfNeeded(_ access: AgendaAccess) {
+        guard access.requiresPolling else {
+            permissionPollTask?.cancel()
+            permissionPollTask = nil
+            return
         }
-    }
-
-    /// 選單列「立即轉換（覆蓋）」：不看開關、時間與今天轉過沒，
-    /// 刪掉今天轉過的提醒後全部重建。成功也記今天的日期，8:30 的自動轉換就不會再跑一次
-    func convertEventsToRemindersNow(now: Date = Date()) {
-        guard !eventSyncInFlight else { return }
-        let calendar = Formatting.calendar
-        eventSyncInFlight = true
-        eventSyncRunning = true
-        eventSyncNotice = nil
-        let sync = EventKitEventReminderSync(store: store, settings: settings)
-        Task { @MainActor [weak self] in
-            defer {
-                self?.eventSyncInFlight = false
-                self?.eventSyncRunning = false
-            }
-            do {
-                let result = try await sync.run(now: now, dryRun: false, overwrite: true)
-                self?.settings.lastEventsToRemindersDay = EventReminderSync.dayStamp(for: now, calendar: calendar)
-                self?.eventSyncError = nil
-                self?.eventSyncNotice = "已覆蓋 \(result.removed) 筆、建立 \(result.created.count) 筆提醒"
-            } catch {
-                self?.eventSyncError = "行程轉提醒失敗：\(error.localizedDescription)"
-            }
-        }
-    }
-
-    /// 使用者到系統設定把權限打開後，不該還要等最多 60 秒才看到資料。
-    /// 缺權限時每 3 秒重試一次；拿到權限後這個輪詢就不會再排下一輪。
-    private func schedulePermissionPollIfNeeded() {
-        permissionPollTask?.cancel()
-        guard needsAnyPermission else { return }
+        guard permissionPollTask == nil else { return }
         permissionPollTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled else { return }
-            self?.refresh()
-        }
-    }
-
-    private var needsAnyPermission: Bool {
-        if case .needsPermission = eventsState { return true }
-        if case .needsPermission = remindersState { return true }
-        return false
-    }
-
-    private func reloadCalendarLists() {
-        let newCalendars = hasFullAccess(to: .event)
-            ? Self.info(for: store.calendars(for: .event), hidden: settings.hiddenCalendarIDs)
-            : []
-        let newReminderLists = hasFullAccess(to: .reminder)
-            ? Self.info(for: store.calendars(for: .reminder), hidden: settings.hiddenReminderListIDs)
-            : []
-        // @Observable 不會比對相等性，指派同樣的值也會發出變更通知。
-        // 缺權限時的 3 秒輪詢會一直跑這裡，不擋的話每 3 秒就白重繪一次。
-        if newCalendars != calendars { calendars = newCalendars }
-        if newReminderLists != reminderLists { reminderLists = newReminderLists }
-        let newTargets = hasFullAccess(to: .event)
-            ? Self.info(for: store.calendars(for: .event).filter(EventCopySync.isWritableTarget), hidden: [])
-            : []
-        if newTargets != copyTargetCalendars { copyTargetCalendars = newTargets }
-    }
-
-    private static func info(for calendars: [EKCalendar], hidden: Set<String>) -> [CalendarInfo] {
-        calendars
-            .map {
-                CalendarInfo(id: $0.calendarIdentifier,
-                             title: $0.title,
-                             sourceTitle: $0.source?.title ?? "未知來源",
-                             color: NSColor(cgColor: $0.cgColor) ?? .systemBlue,
-                             isHidden: hidden.contains($0.calendarIdentifier))
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) }
+                catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.update(.checkPermission)
             }
-            // 加上 id 當最後一個鍵：同名行事曆的順序才不會在每次重讀後互換
-            .sorted { ($0.sourceTitle, $0.title, $0.id) < ($1.sourceTitle, $1.title, $1.id) }
-    }
-
-    private func visibleCalendars(for type: EKEntityType) -> [EKCalendar]? {
-        let hidden = type == .event ? settings.hiddenCalendarIDs : settings.hiddenReminderListIDs
-        let visible = store.calendars(for: type).filter { !hidden.contains($0.calendarIdentifier) }
-        // 全部被隱藏時回 nil 會被 EventKit 當成「全部行事曆」，必須擋掉
-        return visible.isEmpty ? nil : visible
-    }
-
-    /// 只有今天（今天 00:00 到今天結束）——2026-09-16 需求變更，原本是 7 天。
-    /// 明天那一天另外讀進 `tomorrowEvents`，只用來在今天沒有行程時預告（2026-11-10）
-    private func loadEvents(now: Date) {
-        guard hasFullAccess(to: .event) else {
-            eventsState = .needsPermission
-            setTomorrowEvents([])
-            return
         }
-        guard let calendars = visibleCalendars(for: .event) else {
-            eventsState = .loaded(items: [], total: 0)
-            setTomorrowEvents([])
-            return
-        }
-
-        let calendar = Formatting.calendar
-        let startOfToday = calendar.startOfDay(for: now)
-        guard let end = calendar.date(byAdding: .day, value: 1, to: startOfToday),
-              let endOfTomorrow = calendar.date(byAdding: .day, value: 2, to: startOfToday) else {
-            eventsState = .failed("讀取失敗：無法計算查詢區間")
-            setTomorrowEvents([])
-            return
-        }
-
-        let predicate = store.predicateForEvents(withStart: startOfToday, end: end, calendars: calendars)
-        let items = store.events(matching: predicate)
-            .filter { event in
-                // 已經結束的不顯示；整天行程只要還涵蓋今天就保留
-                event.isAllDay ? event.endDate > startOfToday : event.endDate > now
-            }
-            .map(Self.item(from:))
-            .sorted(by: Self.eventOrder)
-
-        eventsState = .loaded(items: items, total: items.count)
-
-        // 明天：開始時間落在明天的才算，跨過午夜延續到明天的今天行程不重複列
-        let tomorrowPredicate = store.predicateForEvents(withStart: end, end: endOfTomorrow,
-                                                         calendars: calendars)
-        setTomorrowEvents(store.events(matching: tomorrowPredicate)
-            .filter { $0.startDate >= end }
-            .map(Self.item(from:))
-            .sorted(by: Self.eventOrder))
     }
 
-    private static func item(from event: EKEvent) -> EventItem {
-        EventItem(eventIdentifier: event.eventIdentifier,
-                  calendarID: event.calendar.calendarIdentifier,
-                  title: event.title ?? "（無標題）",
-                  start: event.startDate,
-                  end: event.endDate,
-                  isAllDay: event.isAllDay,
-                  color: NSColor(cgColor: event.calendar.cgColor) ?? .systemBlue,
-                  calendarTitle: event.calendar.title)
+    func copyEventsNow(now: Date = Date()) {
+        sync.runEventCopy(now: now, manual: true)
     }
 
-    /// 同 `reloadCalendarLists`：內容沒變就不指派，避免 60 秒重讀白重繪
-    private func setTomorrowEvents(_ events: [EventItem]) {
-        if events != tomorrowEvents { tomorrowEvents = events }
+    func convertEventsToRemindersNow(now: Date = Date()) {
+        sync.runConversion(now: now, overwrite: true)
     }
 
     /// 整天行程一律排最前面，其餘依開始時間、標題排序（PLAN §4.3）。
@@ -376,7 +209,9 @@ final class AgendaStore {
     /// 使用者看不到那一列、無法取消，1.2 秒後卻仍會被寫成已完成。
     /// 同一條規則寫在三處必然再次漂移。
     private func prunePendingCompletion(keeping visibleIDs: Set<String>) {
-        for staleID in pendingCompletion.subtracting(visibleIDs) {
+        let stale = pendingCompletion.subtracting(visibleIDs)
+        guard !stale.isEmpty else { return }
+        for staleID in stale {
             completionTasks.removeValue(forKey: staleID)?.cancel()
         }
         pendingCompletion.formIntersection(visibleIDs)
@@ -394,83 +229,12 @@ final class AgendaStore {
     func setRemindersState(_ state: SectionState<ReminderItem>) {
         switch state {
         case .loaded(let items, _):
-            prunePendingCompletion(keeping: Set(items.map(\.id)))
+            if !pendingCompletion.isEmpty { prunePendingCompletion(keeping: Set(items.map(\.id))) }
         case .loading, .needsPermission, .failed:
             // 畫面上不會有任何一列，使用者無法取消 → 一律不准寫入
             prunePendingCompletion(keeping: [])
         }
-        remindersState = state
-    }
-
-    private func loadReminders(now: Date) {
-        // 世代編號要在任何提前 return 之前就遞增：否則前一次還在飛的查詢結果
-        // 會通過世代檢查，把 needsPermission 或空清單蓋回成舊資料
-        reminderGeneration += 1
-        let generation = reminderGeneration
-
-        if let identifier = reminderFetchIdentifier {
-            reminderFetchIdentifier = nil
-            store.cancelFetchRequest(identifier)
-        }
-
-        guard hasFullAccess(to: .reminder) else {
-            setRemindersState(.needsPermission)
-            return
-        }
-        guard let calendars = visibleCalendars(for: .reminder) else {
-            setRemindersState(.loaded(items: [], total: 0))
-            return
-        }
-
-        // 只要「逾期 ＋ 今天到期」：到期時間早於明天 00:00 就算。
-        // 沒有設到期日的不顯示（2026-09-16 需求變更，見 PLAN §4.4）
-        let calendar = Formatting.calendar
-        let startOfToday = calendar.startOfDay(for: now)
-        guard let cutoff = calendar.date(byAdding: .day, value: 1, to: startOfToday) else {
-            setRemindersState(.failed("讀取失敗：無法計算今天的範圍"))
-            return
-        }
-        let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil,
-                                                              ending: nil,
-                                                              calendars: calendars)
-        // 這個 callback 會在背景 queue 回來：先在原地轉成值型別，再切回 MainActor
-        reminderFetchIdentifier = store.fetchReminders(matching: predicate) { reminders in
-            let items = reminders.map { Self.items(from: $0, dueBefore: cutoff) }
-            Task { @MainActor [weak self] in
-                // 取消不保證 callback 不會來，世代檢查仍是最後一道防線
-                guard let self, generation == self.reminderGeneration else { return }
-                // 只有當代的 callback 可以清掉 identifier，否則會誤清較新查詢的
-                self.reminderFetchIdentifier = nil
-                guard let items else {
-                    self.setRemindersState(.failed("讀取失敗：無法取得提醒事項"))
-                    return
-                }
-                self.setRemindersState(.loaded(items: items, total: items.count))
-                self.schedulePermissionPollIfNeeded()
-            }
-        }
-    }
-
-    /// 這個方法是在 fetchReminders 的背景 queue 上呼叫的（EventKit 的契約就是如此），
-    /// AgendaStore 標了 @MainActor 會讓 static 成員也繼承隔離，所以必須明確 nonisolated
-    private nonisolated static func items(from reminders: [EKReminder],
-                                          dueBefore cutoff: Date) -> [ReminderItem] {
-        reminders
-            .compactMap { reminder -> ReminderItem? in
-                guard let components = reminder.dueDateComponents,
-                      let due = Formatting.calendar.date(from: components),
-                      due < cutoff else { return nil }
-                return ReminderItem(id: reminder.calendarItemIdentifier,
-                                    title: reminder.title ?? "（無標題）",
-                                    due: due,
-                                    dueHasTime: components.hour != nil,
-                                    color: NSColor(cgColor: reminder.calendar.cgColor) ?? .systemBlue,
-                                    created: reminder.creationDate,
-                                    listTitle: reminder.calendar.title,
-                                    note: firstLine(of: reminder.notes),
-                                    priority: reminder.priority)
-            }
-            .sorted(by: reminderOrder)
+        if remindersState != state { remindersState = state }
     }
 
     /// 備註只取第一個非空白行：卡片上只給一行，整段貼上來會把版面撐爆
@@ -513,17 +277,17 @@ final class AgendaStore {
         var ids = settings.hiddenCalendarIDs
         if hidden { ids.insert(id) } else { ids.remove(id) }
         settings.hiddenCalendarIDs = ids
-        refresh()
+        update(.events)
     }
 
     func setReminderListHidden(_ id: String, _ hidden: Bool) {
         var ids = settings.hiddenReminderListIDs
         if hidden { ids.insert(id) } else { ids.remove(id) }
         settings.hiddenReminderListIDs = ids
-        refresh()
+        update(.reminders)
     }
 
-    // MARK: - 勾選完成（本專案唯一的寫入路徑，PLAN §4.4）
+    // MARK: - 勾選完成（PLAN §4.4）
 
     /// 點圓圈。第一次點只做本地標記，1.2 秒後才真的寫入；
     /// 1.2 秒內再點一次就取消，完全不寫入。
@@ -548,7 +312,7 @@ final class AgendaStore {
         }
     }
 
-    /// ⚠️ 觸發寫入使用者資料的唯一入口。
+    /// ⚠️ 寫入勾選狀態的唯一入口。
     /// 只會由 `toggleCompletion` 在緩衝期結束且未被取消時呼叫。
     private func commitCompletion(_ id: String) {
         completionTasks.removeValue(forKey: id)
@@ -640,27 +404,11 @@ final class AgendaStore {
     // MARK: - 即時更新
 
     private func observeChanges() {
-        let center = NotificationCenter.default
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-
-        observers.append((center, center.addObserver(forName: .EKEventStoreChanged,
-                                                     object: store,
-                                                     queue: .main) { [weak self] _ in
+        changeObserver = NotificationCenter.default.addObserver(
+            forName: .EKEventStoreChanged, object: store, queue: .main
+        ) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleDebouncedRefresh() }
-        }))
-        // 過午夜：日期標題與「今天」分組要換掉
-        observers.append((center, center.addObserver(forName: .NSCalendarDayChanged,
-                                                     object: nil,
-                                                     queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }))
-        // 從睡眠醒來：期間的行程可能已經結束
-        observers.append((workspaceCenter,
-                          workspaceCenter.addObserver(forName: NSWorkspace.didWakeNotification,
-                                                      object: nil,
-                                                      queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }))
+        }
     }
 
     /// 行事曆／提醒事項 App 一次改動會連發多則通知，等 0.3 秒再重讀
@@ -671,15 +419,5 @@ final class AgendaStore {
             guard !Task.isCancelled else { return }
             self?.refresh()
         }
-    }
-
-    /// 每 60 秒重讀：把結束的行程移掉、更新「進行中」標示
-    private func startPeriodicRefresh() {
-        refreshTimer?.invalidate()
-        let timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }
-        timer.tolerance = 5
-        refreshTimer = timer
     }
 }

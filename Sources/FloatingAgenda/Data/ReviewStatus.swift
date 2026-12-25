@@ -93,14 +93,10 @@ enum ReviewStatusParser {
             .appendingPathComponent("status.json", isDirectory: false)
     }
 
-    static func read(projectID: String, root: URL) -> ReviewStatus? {
+    static func read(projectID: String, root: URL, onReadFailure: () -> Void = {}) -> ReviewStatus? {
         let file = url(for: projectID, root: root)
-        let values = try? file.resourceValues(forKeys: [.isRegularFileKey])
-        guard values?.isRegularFile == true,
-              let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: maxFileBytes + 1),
-              data.count <= maxFileBytes else { return nil }
+        guard let data = ProjectDocument.read(file, limit: maxFileBytes, onReadFailure: onReadFailure)
+        else { return nil }
         return parse(data)
     }
 

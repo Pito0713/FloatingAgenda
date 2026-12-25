@@ -14,7 +14,9 @@ import SwiftUI
 /// 這個 View 不認識 `ProjectStore`，狀態與互動都是注入的（§5.6）。
 /// 卡片長什麼樣是 `ProjectCardView` 的事。
 struct ProjectsSection: View {
+    @Environment(\.cardPalette) private var ink
     let state: SectionState<ProjectItem>
+    @Binding var isExpanded: Bool
     var now: Date = Date()
     /// 讀不到／還在讀／一個專案都沒有時，要不要留一行字說明。
     ///
@@ -31,8 +33,9 @@ struct ProjectsSection: View {
         let entries = ProjectTicker.entries(projects: state)
         if !entries.isEmpty {
             container {
-                header(count: entries.count)
-                VStack(alignment: .leading, spacing: 8) {
+                AgendaSectionHeader(section: .projects, title: "專案", count: "\(entries.count) 個",
+                                    isExpanded: $isExpanded)
+                if isExpanded {
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, project in
                         if index > 0 {
                             // 卡與卡之間的細線比區塊分隔線淡，看得出還是同一區
@@ -48,7 +51,7 @@ struct ProjectsSection: View {
             }
         } else if showsStatusNotes, let message = ProjectTicker.statusNote(for: state) {
             container {
-                header(count: 0)
+                SectionTitle(section: .projects, title: "專案").allowsHitTesting(false)
                 note(message)
             }
         }
@@ -66,25 +69,11 @@ struct ProjectsSection: View {
         }
     }
 
-    private func header(count: Int) -> some View {
-        HStack {
-            Text("專案")
-                .font(.system(size: 13, weight: .semibold))
-            Spacer()
-            if count > 0 {
-                Text("\(count) 個")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .allowsHitTesting(false)
-    }
-
     /// 純顯示文字：關掉 hit testing，讓下層拖曳區吃到點擊
     private func note(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ink.detail)
             .allowsHitTesting(false)
     }
 }

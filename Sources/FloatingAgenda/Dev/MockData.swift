@@ -233,8 +233,22 @@ enum MockData {
         var reminderError: String?
     }
 
+    private static func longTitles() -> StateVariant {
+        let now = referenceDate()
+        let event = EventItem(eventIdentifier: "long", calendarID: "office",
+                              title: "產品設計與工程團隊共同確認下一季度的開發時程",
+                              start: now.addingTimeInterval(-1800), end: now.addingTimeInterval(3600),
+                              isAllDay: false, color: .systemBlue, calendarTitle: "產品設計團隊")
+        let reminder = ReminderItem(id: "long", title: "整理會議決議，列出負責人與下次追蹤時間",
+                                    due: now.addingTimeInterval(7200), dueHasTime: true, color: .systemPurple,
+                                    created: nil, listTitle: "辦公", note: "附上設計稿與最新測試結果", priority: 1)
+        return StateVariant(name: "long", events: .loaded(items: [event], total: 1),
+                            reminders: .loaded(items: [reminder], total: 1))
+    }
+
     static func stateVariants(reminders: [ReminderItem]) -> [StateVariant] {
         [
+            longTitles(),
             // 沒有權限：兩區都要顯示說明與「打開系統設定」
             StateVariant(name: "permission",
                          events: .needsPermission,

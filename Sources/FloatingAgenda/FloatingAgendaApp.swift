@@ -27,7 +27,7 @@ private struct MenuBarIconLabel: View {
     var body: some View {
         let mood = Mood.decide(reminders: store.remindersState,
                                projects: projects.state,
-                               now: Date())
+                               now: RefreshCoordinator.shared.clock.now)
         Image(nsImage: MenuBarIcon.image(mood: mood))
             .accessibilityLabel("懸浮行程")
     }

@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import FloatingAgenda
 
 /// 掃描與讀檔那一側。
@@ -209,23 +210,24 @@ final class ProjectStoreTests: XCTestCase {
     @MainActor
     func testStaleScanDoesNotOverwriteNewerResult() async throws {
         let gate = DispatchSemaphore(value: 0)
-        let calls = NSLock()
-        var callCount = 0
-
+        let entered = expectation(description: "第一次掃描已進入")
+        let calls = OSAllocatedUnfairLock(initialState: 0)
         let store = ProjectStore(root: root) { _ in
-            calls.lock()
-            callCount += 1
-            let isFirst = callCount == 1
-            calls.unlock()
+            let isFirst = calls.withLock { count in
+                count += 1
+                return count == 1
+            }
 
             if isFirst {
-                gate.wait()                       // 第一次卡住，等第二次先完成
+                entered.fulfill()
+                XCTAssertEqual(gate.wait(timeout: .now() + 3), .success)
                 return .loaded(items: [Self.item("舊的")], total: 1)
             }
             return .loaded(items: [Self.item("新的")], total: 1)
         }
 
         store.refresh()                            // 第一次：卡住
+        await fulfillment(of: [entered], timeout: 1)
         store.refresh()                            // 第二次：立刻回來
         try await Self.waitUntilLoaded(store)
         XCTAssertEqual(Self.ids(store.state), ["新的"], "第二次的結果應該先寫入")
@@ -239,10 +241,9 @@ final class ProjectStoreTests: XCTestCase {
     /// `start()` 重複呼叫不該疊加 observer 與計時器
     @MainActor
     func testRepeatedStartDoesNotStackObservers() async throws {
-        let counter = NSLock()
-        var scans = 0
+        let counter = OSAllocatedUnfairLock(initialState: 0)
         let store = ProjectStore(root: root) { _ in
-            counter.lock(); scans += 1; counter.unlock()
+            counter.withLock { $0 += 1 }
             return .loaded(items: [], total: 0)
         }
 
@@ -251,7 +252,7 @@ final class ProjectStoreTests: XCTestCase {
         store.start()
         try await Task.sleep(for: .milliseconds(200))
 
-        counter.lock(); let total = scans; counter.unlock()
+        let total = counter.withLock { $0 }
         XCTAssertEqual(total, 1, "重複 start() 只該觸發一次掃描")
     }
 

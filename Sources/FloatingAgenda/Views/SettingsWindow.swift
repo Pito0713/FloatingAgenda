@@ -24,12 +24,22 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
 @Observable @MainActor
 final class SettingsNavigation {
-    var page: SettingsPage = .appearance
+    var page: SettingsPage = .appearance {
+        didSet { publishScheduleVisibility() }
+    }
+    @ObservationIgnored var onSchedulesVisible: ((Bool) -> Void)?
+    @ObservationIgnored var isPresented = false {
+        didSet { publishScheduleVisibility() }
+    }
+
+    private func publishScheduleVisibility() {
+        onSchedulesVisible?(isPresented && page == .schedules)
+    }
 }
 
 /// 重複開啟沿用同一視窗與上次的頁面，關閉不會影響懸浮面板。
 @MainActor
-final class SettingsWindow: NSWindow {
+final class SettingsWindow: NSWindow, NSWindowDelegate {
     let navigation = SettingsNavigation()
 
     init(panel: PanelController) {
@@ -37,6 +47,7 @@ final class SettingsWindow: NSWindow {
                    styleMask: [.titled, .closable, .resizable, .miniaturizable],
                    backing: .buffered, defer: false)
         title = "FloatingAgenda 設定"
+        delegate = self
         isReleasedWhenClosed = false
         contentMinSize = NSSize(width: 620, height: 380)
         let host = NSHostingView(rootView: SettingsView(navigation: navigation, panel: panel))
@@ -44,6 +55,15 @@ final class SettingsWindow: NSWindow {
         contentView = host
         center()
     }
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        super.makeKeyAndOrderFront(sender)
+        navigation.isPresented = !isMiniaturized
+    }
+
+    func windowWillClose(_ notification: Notification) { navigation.isPresented = false }
+    func windowDidMiniaturize(_ notification: Notification) { navigation.isPresented = false }
+    func windowDidDeminiaturize(_ notification: Notification) { navigation.isPresented = true }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -58,7 +78,9 @@ final class SettingsWindow: NSWindow {
 struct SettingsView: View {
     let navigation: SettingsNavigation
     let panel: PanelController
-    private let settings = AppSettings.shared
+    private var settings: AppSettings { panel.settings }
+    @Environment(\.colorScheme) private var scheme
+    @State private var editingColors = false
     @State private var revision = 0
 
     var body: some View {
@@ -89,13 +111,13 @@ struct SettingsView: View {
                     HStack(spacing: 9) {
                         Image(systemName: page.symbol)
                             .frame(width: 18)
-                            .foregroundStyle(selected ? Color.white : Color.accentColor)
-                        Text(page.rawValue)
+                            .foregroundStyle(CardInk.accent)
+                        Text(page.rawValue).fontWeight(selected ? .semibold : .regular)
                     }
-                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                    .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    .background(selected ? CardInk.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -161,10 +183,20 @@ struct SettingsView: View {
                         settings.opacity = $0
                         panel.setOpacity($0)
                         revision += 1
-                    }), in: AppSettings.opacityRange) { Text("透明度") }
+                    }), in: AppSettings.opacityRange) { Text("整窗透明度") }
                     Text(settings.opacity.formatted(.percent.precision(.fractionLength(0))))
                         .monospacedDigit()
                         .frame(width: 48, alignment: .trailing)
+                }
+            }
+            Section("配色") {
+                HStack {
+                    Text("卡片文字與底色")
+                    Spacer()
+                    Button("自訂配色…", systemImage: "paintpalette") { editingColors = true }
+                }
+                .sheet(isPresented: $editingColors) {
+                    CardColorEditor(settings: settings, dark: scheme == .dark)
                 }
             }
             Section {

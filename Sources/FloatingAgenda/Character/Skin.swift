@@ -11,6 +11,8 @@ struct Skin: Identifiable, Equatable {
     /// 眨眼格。沒有就不眨眼
     let blink: CGImage?
     let fps: Int
+    /// 逗它時的反應。空的就跟以前一樣，只播心情動畫
+    var interactions: [CharacterInteractionClip: CharacterClip] = [:]
 
     static func == (lhs: Skin, rhs: Skin) -> Bool { lhs.id == rhs.id }
 
@@ -111,7 +113,21 @@ enum SkinLoader {
             throw SkinError.fpsOutOfRange(manifest.fps)
         }
 
+        let interactions = manifest.interactions ?? [:]
+        for (name, clip) in interactions {
+            guard CharacterInteractionClip(rawValue: name) != nil else {
+                throw SkinError.unknownInteraction(name)
+            }
+            guard fpsRange.contains(clip.fps) else {
+                throw SkinError.fpsOutOfRange(clip.fps)
+            }
+            guard !clip.frames.isEmpty else {
+                throw SkinError.emptyInteraction(name)
+            }
+        }
+
         var fileNames: [String] = manifest.frames.values.flatMap { $0 }
+        fileNames += interactions.values.flatMap(\.frames)
         if let blink = manifest.blink { fileNames.append(blink) }
         guard fileNames.count <= maxImages else {
             throw SkinError.tooManyImages(fileNames.count)
@@ -129,13 +145,23 @@ enum SkinLoader {
         let blink = try manifest.blink.map {
             try image(named: $0, in: folder, pixelSize: manifest.pixelSize)
         }
+        var clips: [CharacterInteractionClip: CharacterClip] = [:]
+        for clip in CharacterInteractionClip.allCases {
+            guard let source = interactions[clip.rawValue] else { continue }
+            clips[clip] = CharacterClip(
+                frames: try source.frames.map {
+                    try image(named: $0, in: folder, pixelSize: manifest.pixelSize)
+                },
+                fps: source.fps)
+        }
 
         let name = manifest.name.trimmingCharacters(in: .whitespacesAndNewlines)
         return Skin(id: "skin.\(folder.lastPathComponent)",
                     name: name.isEmpty ? folder.lastPathComponent : name,
                     frames: frames,
                     blink: blink,
-                    fps: manifest.fps)
+                    fps: manifest.fps,
+                    interactions: clips)
     }
 
     /// 只有使用者按「打開皮膚資料夾…」時才呼叫（§8 明文允許的唯一寫入）
@@ -155,6 +181,13 @@ enum SkinLoader {
         let fps: Int
         let frames: [String: [String]]
         let blink: String?
+        /// 選用。舊版 App 不認得這個欄位會直接略過，所以 formatVersion 不用升
+        let interactions: [String: Interaction]?
+
+        struct Interaction: Decodable {
+            let frames: [String]
+            let fps: Int
+        }
     }
 
     private static func image(named name: String,
@@ -233,6 +266,8 @@ enum SkinError: Error, CustomStringConvertible, Equatable {
     case pixelSizeOutOfRange(Int)
     case fpsOutOfRange(Int)
     case missingMood(String)
+    case unknownInteraction(String)
+    case emptyInteraction(String)
     case tooManyImages(Int)
     case tooManySkins(Int)
     case notAPNG(String)
@@ -253,6 +288,8 @@ enum SkinError: Error, CustomStringConvertible, Equatable {
         case .fpsOutOfRange(let fps):
             "fps 必須在 \(SkinLoader.fpsRange.lowerBound)…\(SkinLoader.fpsRange.upperBound)，實際是 \(fps)"
         case .missingMood(let mood): "缺少心情「\(mood)」的動畫格"
+        case .unknownInteraction(let name): "不認得的互動「\(name)」"
+        case .emptyInteraction(let name): "互動「\(name)」沒有動畫格"
         case .tooManyImages(let count):
             "圖片太多（\(count) 張，上限 \(SkinLoader.maxImages) 張）"
         case .tooManySkins(let limit): "皮膚數量超過上限（\(limit) 個），這一個被略過"

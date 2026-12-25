@@ -82,23 +82,17 @@ enum SessionParser {
 
     /// 只認 `yyyy-MM-dd HH:mm`，用目前時區解析。
     /// 用搜尋而非整串比對，這樣「2026-09-18 15:20（補寫）」這種也讀得到
-    private static func updatedDate(from text: String?) -> Date? {
+    static func updatedDate(from text: String?, timeZone: TimeZone = .current) -> Date? {
         guard let text else { return nil }
         guard let match = text.range(of: #"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}"#,
                                      options: .regularExpression) else { return nil }
         let stamp = text[match].replacingOccurrences(of: "T", with: " ")
-        return updatedFormatter.date(from: stamp)
+        // 日期無時區資訊。每輪用目前時區解讀，不能永久沿用應用程式啟動時的時區。
+        let strategy = Date.ParseStrategy(
+            format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+            locale: Locale(identifier: "en_US_POSIX"), timeZone: timeZone, isLenient: false)
+        return try? strategy.parse(stamp)
     }
-
-    /// `en_US_POSIX` 是刻意的：格式字串是固定的機器格式，
-    /// 不能讓使用者的地區設定（例如民國年）改變解析結果
-    private static let updatedFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter
-    }()
 
     /// 打勾項目只算 `## 進行中` 這一段；找不到這段才退回整份檔案（§5.2）
     private static func todos(in lines: [String]) -> (done: Int, total: Int, open: [String]) {

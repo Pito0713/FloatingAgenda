@@ -51,6 +51,7 @@ enum FeaturedEvent: Equatable {
 ///
 /// 跟完整模式一樣不認識 `AgendaStore`，所有互動都是注入的 closure。
 struct CollapsedCardView: View {
+    @Environment(\.cardPalette) private var ink
     let eventsState: SectionState<EventItem>
     let remindersState: SectionState<ReminderItem>
     let pendingIDs: Set<String>
@@ -70,7 +71,7 @@ struct CollapsedCardView: View {
             if let errorMessage {
                 Text(errorMessage)
                     .font(.system(size: CollapsedMetrics.detailSize))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(ink.urgent)
                     .lineLimit(2)
                     .allowsHitTesting(false)
             }
@@ -90,7 +91,7 @@ struct CollapsedCardView: View {
                              fontSize: CollapsedMetrics.detailSize,
                              openSettings: onOpenCalendarSettings)
         case .failed(let message):
-            note(message)
+            note(message, failure: true)
         case .loaded(let items, _):
             if let featured = Self.featured(in: items, now: now) {
                 VStack(alignment: .leading, spacing: CollapsedMetrics.labelGap) {
@@ -109,7 +110,7 @@ struct CollapsedCardView: View {
     private func sectionLabel(_ text: String) -> some View {
         Text(text)
             .font(.system(size: CollapsedMetrics.sectionLabel, weight: .semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ink.accent)
             .allowsHitTesting(false)
     }
 
@@ -158,7 +159,7 @@ struct CollapsedCardView: View {
                              fontSize: CollapsedMetrics.detailSize,
                              openSettings: onOpenReminderSettings)
         case .failed(let message):
-            note(message)
+            note(message, failure: true)
         case .loaded(let items, _):
             if let reminder = items.first {
                 CollapsedReminderRow(reminder: reminder,
@@ -172,16 +173,17 @@ struct CollapsedCardView: View {
         }
     }
 
-    private func note(_ text: String) -> some View {
+    private func note(_ text: String, failure: Bool = false) -> some View {
         Text(text)
             .font(.system(size: CollapsedMetrics.detailSize))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(failure ? ink.failure : ink.detail)
             .allowsHitTesting(false)
     }
 }
 
 /// 收合模式的行程列。外觀與完整模式一致，只是不受 6 筆上限與分組影響。
 private struct CollapsedEventRow: View {
+    @Environment(\.cardPalette) private var ink
     let event: EventItem
     let now: Date
     let onOpen: () -> Void
@@ -203,11 +205,12 @@ private struct CollapsedEventRow: View {
             VStack(alignment: .leading, spacing: CollapsedMetrics.textSpacing) {
                 Text(event.title)
                     .font(.system(size: CollapsedMetrics.titleSize, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(ink.body)
                     .lineLimit(1)
-                Text(Formatting.eventTimeLabel(for: event, now: now))
+                Text(event.isAllDay ? "整天" :
+                     "\(Formatting.timeString(for: event.start)) – \(Formatting.timeString(for: event.end))")
                     .font(.system(size: CollapsedMetrics.detailSize))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ink.detail)
             }
             Spacer(minLength: 0)
         }
@@ -224,6 +227,7 @@ private struct CollapsedEventRow: View {
 
 /// 收合模式的提醒列。勾選行為與完整模式共用同一條路徑（1.2 秒延遲寫入）。
 private struct CollapsedReminderRow: View {
+    @Environment(\.cardPalette) private var ink
     let reminder: ReminderItem
     let isPending: Bool
     let now: Date
@@ -249,15 +253,15 @@ private struct CollapsedReminderRow: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: CollapsedMetrics.textSpacing) {
             Text(reminder.title)
-                .font(.system(size: CollapsedMetrics.titleSize))
+                .font(.system(size: CollapsedMetrics.titleSize, weight: .medium))
                 .strikethrough(isPending)
-                .foregroundStyle(isPending ? Color.secondary : Color.primary)
+                .foregroundStyle(isPending ? ink.detail : ink.body)
                 .lineLimit(1)
             if let due = Formatting.reminderDueLabel(for: reminder, now: now) {
                 Text(due)
                     .font(.system(size: CollapsedMetrics.detailSize))
                     .foregroundStyle(Formatting.isOverdue(reminder, now: now)
-                                     ? Color.red : Color.secondary)
+                                     ? ink.urgent : ink.detail)
             }
         }
     }

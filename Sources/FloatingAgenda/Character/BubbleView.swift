@@ -6,6 +6,7 @@ import SwiftUI
 /// 這個 View **不認識任何 store**：要顯示的那一行由外面注入，
 /// `--snapshot` 才能用固定文字渲染。
 struct BubbleView: View {
+    @Environment(\.cardPalette) private var ink
     let text: String
     /// App 內用毛玻璃（半透明），snapshot 用不透明底色——
     /// `ImageRenderer` 畫不出 `NSVisualEffectView`（與卡片同一個理由）
@@ -34,7 +35,7 @@ struct BubbleView: View {
     var body: some View {
         Text(text)
             .font(.system(size: Self.fontSize))
-            .foregroundStyle(.primary)
+            .foregroundStyle(ink.body)
             // 高度隨斷行自己長，到上限就截斷加「…」
             .lineLimit(Self.maxLines)
             .truncationMode(.tail)
@@ -68,9 +69,19 @@ struct BubbleView: View {
         case .blur:
             // 跟卡片同一種毛玻璃，所以桌布會透出來
             WidgetBackground(cornerRadius: Self.cornerRadius)
+            if let color = ink.colors[.background] {
+                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                    .fill(color.color.opacity(ink.opacity))
+            }
         case .opaque:
             RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
                 .fill(Color(nsColor: .windowBackgroundColor))
+                .overlay {
+                    if let color = ink.colors[.background] {
+                        RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+                            .fill(color.color.opacity(ink.opacity))
+                    }
+                }
         }
     }
 }

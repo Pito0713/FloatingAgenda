@@ -14,7 +14,7 @@ struct CharacterView: View {
 
     @ViewBuilder
     var body: some View {
-        if let image = frameImage {
+        if let image = skin.image(mood: mood, index: frameIndex) {
             Image(decorative: image, scale: 1)
             // 最近鄰插值，放大後像素要銳利（§4.6）
             .interpolation(.none)
@@ -22,15 +22,5 @@ struct CharacterView: View {
             .frame(width: PanelMetrics.characterSize, height: PanelMetrics.characterSize)
             .padding(PanelMetrics.characterPadding)
         }
-    }
-
-    /// 外部皮膚沒有「每種心情各一張眨眼格」的概念，指定格號時一律取動畫格
-    private var frameImage: CGImage? {
-        if skin.id == BuiltinCharacter.id {
-            return CharacterAnimation.image(
-                rows: CharacterAnimation.animationFrame(mood: mood, index: frameIndex),
-                mood: mood)
-        }
-        return skin.image(mood: mood, index: frameIndex)
     }
 }

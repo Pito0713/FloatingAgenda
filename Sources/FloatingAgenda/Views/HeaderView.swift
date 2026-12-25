@@ -1,17 +1,24 @@
 import SwiftUI
 
-/// 卡片標題：紅色星期 + 粗體日期（仿原生小工具）
 struct HeaderView: View {
+    @Environment(\.cardPalette) private var ink
     let date: Date
+    var compact = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let layout = compact
+            ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 7))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+        layout {
             Text(Formatting.weekdayTitle(for: date))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.red)
+                .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                .foregroundStyle(ink.weekday)
             Text(Formatting.dateTitle(for: date))
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(ink.title)
+                .font(.system(size: compact ? 16 : 22, weight: .bold, design: .rounded))
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .accessibilityElement(children: .combine)
     }
 }

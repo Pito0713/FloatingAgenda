@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showSettings(page: SettingsPage? = nil) {
         guard let panelController else { return }
         let window = settingsWindow ?? SettingsWindow(panel: panelController)
+        window.navigation.onSchedulesVisible = RefreshCoordinator.shared.setScheduleSettingsVisible
         settingsWindow = window
         if let page { window.navigation.page = page }
         // 選單關閉後再啟用 accessory App，鍵盤焦點只交給一般設定視窗。
@@ -22,13 +23,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let controller = PanelController()
         panelController = controller
+        let coordinator = RefreshCoordinator.shared
+        controller.onScheduleDemand = coordinator.setPanelDemand
+        coordinator.start()
         controller.setVisible(AppSettings.shared.panelVisible)
 
-        // 權限請求與第一次讀取；之後由 AgendaStore 自己監聽變更
-        Task { await AgendaStore.shared.start() }
-        // 專案進度：唯讀掃描 ~/.agent-sessions，60 秒重讀（M9 計畫 §5.2）
+        // 先開始分鐘校正和檔案監聽，避免系統權限對話框擋住其他來源。
         ProjectStore.shared.start()
-        // 自己設的 launchd 排程：唯讀，60 秒重讀
-        ScheduleStore.shared.start()
+        Task { await AgendaStore.shared.start() }
     }
 }

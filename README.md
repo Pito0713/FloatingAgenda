@@ -26,15 +26,16 @@ SwiftUI ＋ AppKit 的 `NSPanel`（floating level）做一般 App，所以能真
 | 區塊 | 內容 |
 |------|------|
 | 標題 | 紅色星期 ＋ 粗體日期，跨午夜自動換 |
-| 行程 | **只有今天**、已結束的不顯示、整天行程排最前面、進行中顯示「進行中 · 至 HH:mm」、每列附長度與行事曆名稱、全部列出；今天沒有行程時預告明天 |
+| 行程 | **只有今天**、已結束的不顯示、整天行程排最前面。以「進行中」標記當下的定時行程，每列附長度與行事曆名稱，全部列出。今天沒有行程時預告明天 |
 | 提醒 | **逾期 ＋ 今天到期**（沒設到期日的不顯示），分「逾期／今天」兩組、全部列出；每列附清單名稱、優先順序、相對時間（逾期 3 天／還有 2 小時）與備註第一行 |
 | 排程 | 自己設的 launchd 排程，一個一列：燈號、觸發規則（「平日 16:30」）、下次執行時間。見下方「排程」 |
 | 專案 | 列出勾選的專案（名稱、燈號、進度條、更新時間、卡住的點、待辦）。見下方「專案進度」 |
 
 ### 互動
 
-- 完整卡片與角色展開時，點行程或提醒區標題可各自收起、展開。收起後仍顯示筆數，提醒另顯示逾期數
-- 行程標題在展開的卡片最多顯示兩行。完整與收合模式都能把滑鼠停在行程或提醒文字上查看完整標題與細節
+- 完整卡片與角色展開時，日期列固定在頂部。點行程、提醒、排程或專案標題可分別收起、展開。收起後仍顯示筆數，提醒另顯示逾期數
+- 行程起訖時間靠左排列，正在進行的行程會標示底色。展開的行程和提醒標題最多顯示三行，滑鼠停在文字上可看完整標題與細節
+- 日期列的山景依系統深淺色切換。收合時可直接拖曳日期列移動卡片
 - 點行程開行事曆 App、點提醒文字開提醒事項 App
 - 點提醒前面的圓圈勾選完成，**1.2 秒內再點一次可以取消**
 - 卡片固定寬 320pt、高度隨內容伸縮且上緣不動、可拖曳且記住位置、透明度 30–100%
@@ -44,7 +45,7 @@ SwiftUI ＋ AppKit 的 `NSPanel`（floating level）做一般 App，所以能真
 
 - **心情**：有逾期的事或專案卡住 → 橘、今天還有事 → 藍、全部清空 → 綠、讀不到資料 → 灰
 - **動畫**：4 fps 逐格動畫與眨眼；開啟系統的「減少動態效果」就不彈跳；面板隱藏或螢幕睡眠時停止
-- **對話泡泡**：依序輪播逾期 → 今天到期 → 卡住的專案 → 專案待辦 → 總結，每則 8 秒，滑鼠停住暫停。在「設定 → 外觀」可關閉
+- **對話泡泡**依序輪播逾期 → 今天到期 → 卡住的專案 → 專案待辦 → 總結，每則 10 秒，滑鼠停住暫停。在「設定 → 外觀」可關閉
 - **展開**：點小精靈或泡泡展開成完整卡片；點標題列的小精靈或右鍵選單「收回」收回
 - **皮膚**：可以換成自己畫的角色，見下方「自製角色」
 
@@ -57,12 +58,23 @@ SwiftUI ＋ AppKit 的 `NSPanel`（floating level）做一般 App，所以能真
 
 | 頁面 | 功能 |
 |------|------|
-| 外觀 | 顯示模式、透明度、角色泡泡、皮膚選擇與重新掃描 |
+| 外觀 | 顯示模式、整窗透明度、自訂配色、角色泡泡、皮膚選擇與重新掃描 |
 | 專案 | 完整模式的專案區開關、依名稱或資料夾搜尋並逐一勾選專案 |
 | 行事曆與提醒 | 按帳號選擇要顯示的行事曆與提醒清單 |
 | 行程同步 | 自動轉提醒、手動覆蓋、複製到其他行事曆、執行結果 |
 | 排程 | 顯示排程、逐一勾選、設定點擊時開啟的檔案 |
 | 快速啟動 | 新增、移除或執行捷徑。加好後也可以從選單列執行 |
+
+### 自訂配色
+
+從「設定 → 外觀 → 自訂配色…」選擇淺色或深色。兩套分開保存，懸浮卡片跟隨系統外觀。
+點色塊開啟[系統選色器](https://developer.apple.com/documentation/swiftui/colorpicker)，
+也能輸入六位 HEX，例如 `#167A81`。輸入完整才會自動套用，未完成的色碼離開欄位後會回復。
+
+- 主標題、內文、提示文字、強調色、警告色、背景色都可單獨調整。角色泡泡沿用內文與自訂底色，行事曆色條、提醒圓圈與角色皮膚保留原色。
+- 「底色不透明度」控制毛玻璃上的顏色濃度。只有「整窗透明度」會讓整張卡片連文字一起變淡。
+- 預覽使用範例資料。文字與預覽底色對比低於 [4.5:1](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) 會提醒，實際效果也受桌布和透明度影響。
+- 每列右側的回轉箭頭還原該色。「還原淺色」或「還原深色」同時重設該套的六種顏色與底色不透明度，保留另一套。
 
 ## 建置與安裝
 
@@ -111,7 +123,7 @@ UserDefaults 也會換一個 domain（面板位置、透明度、篩選設定回
 在「設定 → 行程同步」打開「每天把行程轉成提醒」後，每天把今天的行程建成提醒，放在提醒事項的「行程」清單
 （沒有就自動建立，建在預設提醒清單所在的帳號）。
 
-- **每天早上 8:30 轉**：60 秒定時重讀讓它在 8:30 後一分鐘內觸發；8:30 時沒開機或在睡眠，
+- **每天早上 8:30 轉**。8:30 起由下一輪更新觸發，通常約一分鐘內。8:30 時沒開機或在睡眠，
   就在之後第一次啟動或喚醒時補轉。8:30 之前打開開關要等到 8:30
 - **一天只轉一次**：今天成功轉過就不再轉。
   當天刪掉的提醒不會被建回來；當天才新增的行程也不會補轉
@@ -150,7 +162,8 @@ App 會唯讀掃描 `~/.agent-sessions/<專案>/latest.md` 這種交接文件，
 - 沒有這個目錄是正常的，不是安裝失敗。專案區不會出現，`--dump` 會印「❌ 找不到 ~/.agent-sessions」，
   App 的其他功能（行程、提醒）完全不受影響
 - 掃描**只讀不寫**：不會新增、修改或刪除那些檔案，也不會改變它們的權限
-- 每 60 秒與睡眠喚醒時重讀；超過 256KB 的檔案會被略過；標題含「已搬遷」的專案會被忽略
+- 透過 FSEvents 監看交接檔和 review，變更後合併重讀。每分鐘核對目錄與檔案資訊，補抓漏報。喚醒、手動刷新或監看失效時完整重讀
+- 超過 256 KiB 的交接檔和超過 64 KiB 的 review 會略過，標題含「已搬遷」的專案會被忽略
 
 格式是一般的 markdown：`# 標題`、`> 狀態：🟢 順暢`、`> 最後更新：2026-09-18 15:20`、
 `## 進行中` 底下的 `- [x]` / `- [ ]` 清單、`## 卡住的點` 區段。缺欄位不會壞，會用預設值。
@@ -181,6 +194,7 @@ plist（App 自動安裝的排程都用自家的反向網域，所以不會混�
 - 完整模式與角色模式展開後才有；沒有排程時整塊不出現。「設定 → 排程」有「顯示排程」開關，
   也可以在「點擊動作」取消勾選個別排程（例如常駐型的 App），只從卡片上拿掉
 - **只讀不寫**：只讀 plist 與跑 `launchctl print`，不會 load／unload／觸發排程
+- 卡片只查顯示中的排程。收合、角色待機、關閉排程區或隱藏面板時暫停例行查詢。開啟排程設定頁或手動刷新會查全部，回到卡片時按需要補查
 
 ## 自製角色
 
@@ -225,6 +239,30 @@ Skins/my-cat/
 四種心情的意思：`worried` 有逾期的事或專案卡住、`busy` 今天還有事、
 `happy` 全部清空、`sleepy` 讀不到資料。
 
+### 互動（選用）
+
+`skin.json` 加上 `interactions`，角色就會對滑鼠有反應。每段各自宣告 `fps`，沒列的片段會跳過：
+
+```json
+"interactions": {
+  "pet": { "fps": 5, "frames": ["pet-0.png", "pet-1.png"] }
+}
+```
+
+| 名稱 | 什麼時候播 |
+|------|------------|
+| `approach` → `attentive` | 滑鼠移上來播一次，停在身上時循環 |
+| `pet` | 在頭上左右來回摸，播一次 |
+| `lift` → `held` | 拎起來播一次，拖著走時循環 |
+| `drop` | 放下時播一次 |
+
+播完會回到當下的心情。點一下展開、右鍵選單照舊。
+
+### 巫師帽小貓
+
+`python3 scripts/draw-wizard-cat.py`（需要 Pillow）會把一隻會互動的小貓畫進皮膚資料夾，
+可以直接用，也可以當自製皮膚的範例。
+
 ### 規則
 
 | 項目 | 限制 |
@@ -235,7 +273,8 @@ Skins/my-cat/
 | `frames` | 四種心情都要有，每種至少 1 格 |
 | 圖片格式 | PNG |
 | 檔名 | 只能是同一個資料夾裡的檔案。不接受 `/`、`..`，也不跟隨指到資料夾外面的捷徑 |
-| 大小 | `skin.json` 最大 64KB、單張圖片最大 256KB、一個皮膚最多 64 張圖；最多讀 32 個皮膚 |
+| `interactions` | 選用。名稱只能是上表那六個，每段至少 1 格、`fps` 1–12 |
+| 大小 | `skin.json` 最大 64KB、單張圖片最大 256KB、一個皮膚最多 64 張圖（含互動）；最多讀 32 個皮膚 |
 
 **任何一條不符合，那個皮膚就不會出現在選單裡，App 不會因此出錯。**
 用 `--dump` 的 `== Skins ==` 區段可以看到每個皮膚是有效還是無效、以及無效的原因。
@@ -291,10 +330,12 @@ defaults delete io.github.pito0713.floatingagenda
 ### 測試
 
 ```bash
-swift test      # 370 個單元測試，約 3 秒
+swift test
+# 有圖形工作階段時，可量測 100 次交接檔寫入到離屏卡片繪製完成的時間
+FLOATING_PERF_SAMPLES=100 swift test -c release --filter ProjectRefreshTests
 ```
 
-測試**從未實例化 `EKEventStore`**，也不碰真實 `UserDefaults` 或你的皮膚資料夾：
+測試使用虛構資料。讀取測試會建立 `EKEventStore`，透過注入的空來源清單避免查詢真實行程或提醒，不要求授權。
 
 - EventKit 寫入抽成 `ReminderWriter` protocol，測試注入 `SpyReminderWriter` 只記錄呼叫
 - 設定層抽成 `SettingsStore` protocol，測試用 `InMemorySettingsStore`
@@ -310,6 +351,7 @@ swift test      # 370 個單元測試，約 3 秒
 
 ```bash
 build/FloatingAgenda.app/Contents/MacOS/FloatingAgenda --dump
+# 只用現有授權，不請求權限，不啟動每日同步
 # 唯讀印出：授權狀態、行事曆與提醒清單（含 ID／來源／是否隱藏）、今天的行程、今天的提醒、
 # ~/.agent-sessions 底下各專案的進度，以及皮膚資料夾裡每個皮膚是否有效
 #
@@ -336,9 +378,9 @@ build/FloatingAgenda.app/Contents/MacOS/FloatingAgenda --snapshot /tmp/fa
 
 1. **懸浮卡片不直接讀寫 store**。卡片互動都是注入的
    closure，`--snapshot` 傳空實作 → **結構上不可能寫入使用者資料**。
-2. **只有一個寫入點**：勾選完成走 `AgendaStore` 內唯一的漏斗，最後由 5 行的
-   `EventKitReminderWriter` 寫入，這是整個專案唯一碰 EventKit 寫入 API 的型別。
-   其餘所有 EventKit 與檔案存取都是唯讀。
+2. **EventKit 讀寫分開**。卡片和 `--dump` 共用唯讀的 `AgendaReader`。勾選完成交給
+   `EventKitReminderWriter`，行程轉提醒與複製行程分別由 `EventKitEventReminderSync`
+   和 `EventKitEventCopySync` 寫入。若查不到既有提醒是因為查詢失敗，轉換會中止以免重複建立。
 3. **純顯示的文字一律 `.allowsHitTesting(false)`**，否則會蓋住下層的 `WindowDragArea`
    讓卡片拖不動。可點的列（行程、提醒、按鈕）才保留 hit testing。
 
@@ -349,6 +391,7 @@ build/FloatingAgenda.app/Contents/MacOS/FloatingAgenda --snapshot /tmp/fa
 | `panelVisible` | Bool | `true` | 是否顯示懸浮卡片 |
 | `displayMode` | String | `full` | `full`／`collapsed`／`character`；不認得的值一律回 `full` |
 | `opacity` | Double | `1.0` | 透明度，讀寫都夾限在 0.3–1.0 |
+| `cardThemes` | Dictionary | 未設定 | light、dark 各自保存已自訂的 HEX 與底色不透明度百分比，預設 42% |
 | `hiddenCalendarIDs` | [String] | `[]` | **被隱藏的**行事曆 ID（所以新增的行事曆預設顯示） |
 | `hiddenReminderListIDs` | [String] | `[]` | 被隱藏的提醒清單 ID |
 | `hiddenProjectIDs` | [String] | `[]` | 隱藏的專案資料夾名稱 |
@@ -387,36 +430,43 @@ FloatingAgenda/
 | `Entry.swift` | `@main`。先看 `--dump` / `--snapshot` / `--events-to-reminders` / `--copy-events` / `--help`，都沒有才啟動 App |
 | `FloatingAgendaApp.swift` | SwiftUI `App` ＋ `MenuBarExtra` |
 | `AppDelegate.swift` | 建立 `PanelController`、依設定決定是否顯示、啟動各個 store |
+| `RefreshCoordinator.swift` | 共用分鐘計時器、喚醒與時間變更通知、手動刷新、彙整排程顯示需求 |
 | **Panel/** | |
 | `FloatingPanel.swift` | `NSPanel` 子類（borderless ＋ nonactivating ＋ `.floating`）＋ `FirstMouseHostingView` |
 | `PanelController.swift` | 顯示／隱藏、三種模式的錨點與尺寸同步、位置記憶、透明度、螢幕配置變更救援 |
+| `PanelGeometry.swift` / `PanelRootView.swift` | 面板定位計算、模式切換與卡片內容 |
 | `WidgetBackground.swift` | `NSVisualEffectView` ＋ 圓角遮罩 |
 | `WindowDragArea.swift` | 覆寫 `mouseDown` 呼叫 `performDrag` 的拖曳層 |
 | **Data/** | |
 | `AgendaStore.swift` | EventKit 權限與讀取、變更監聽、篩選、開啟原生 App、勾選完成的漏斗 |
+| `AgendaReader.swift` / `DailySyncCoordinator.swift` | 唯讀行程和提醒查詢、每日同步與失敗重試 |
 | `ReminderWriter.swift` | 勾選寫入的 protocol 與 production 實作 |
 | `EventReminderSync.swift` | 行程轉提醒：要轉哪些、一天一次的判斷（純函式）與 EventKit 寫入 |
 | `EventCopySync.swift` | 複製行程到另一個行事曆：標記、對齊計畫（純函式）與 EventKit 寫入 |
 | `Models.swift` | `EventItem` / `ReminderItem` / `CalendarInfo` / `SectionState` 等值型別 |
 | `AppSettings.swift` | UserDefaults 包裝與舊設定遷移 |
+| `CardPalette.swift` | 色碼驗證、深淺色儲存與對比估算 |
 | `SessionParser.swift` | `latest.md` → `ProjectItem`，純函式 |
-| `ProjectStore.swift` | 唯讀掃描 `~/.agent-sessions`，60 秒與喚醒時重讀 |
+| `ProjectStore.swift` | 唯讀掃描 `~/.agent-sessions` 與 review，合併變更並拒絕過時結果 |
+| `ProjectFileObserver.swift` / `FileStamp.swift` | 監看檔案變更、比對檔案身分與時間戳記 |
 | `ProjectTicker.swift` | 專案區要顯示哪些專案、沒有時說什麼 |
 | `ReviewStatus.swift` | 讀 project-review 的 `status.json`（唯讀）與卡片上那一行的顯示規則 |
 | `LaunchSchedule.swift` | launchd plist 與 `launchctl print` 的解析、下次執行時間，純函式 |
-| `ScheduleStore.swift` | 唯讀掃描 `~/Library/LaunchAgents`，60 秒與喚醒時重讀；排程點擊指令的組成與執行 |
+| `ScheduleStore.swift` / `ScheduleCatalog.swift` | 重用未變更的 plist 定義，按顯示需求查詢即時狀態、處理排程點擊 |
 | `QuickLaunch.swift` | 選單列快速啟動的項目與「選了檔案要怎麼執行」 |
 | **Character/** | |
 | `Mood.swift` | 心情判定（純函式） |
 | `PixelSprite.swift` / `BuiltinCharacter.swift` | 用字元格定義的內建像素角色 |
 | `Skin.swift` | 皮膚型別與 `SkinLoader`（外部皮膚的載入與驗證） |
 | `CharacterAnimation.swift` | 逐格、眨眼、彈跳的純計算 |
+| `CharacterInteraction.swift` | 靠近、摸頭、拎起、放下的狀態機 |
 | `CharacterHostView.swift` | 正式 App 裡的小精靈：NSView 自己繪圖、計時、處理點擊與拖曳 |
 | `CharacterView.swift` | 小精靈的靜態畫面，只給 `--snapshot` 用 |
 | `BubbleComposer.swift` / `BubbleView.swift` | 對話泡泡的輪播清單與畫面 |
 | **Views/** | |
 | `WidgetView.swift` | 卡片根視圖，分派完整／收合模式 |
-| `HeaderView.swift` | 紅色星期 ＋ 粗體日期 |
+| `HeaderView.swift` | 星期與日期 |
+| `CardStyle.swift` / `CardColorEditor.swift` | 卡片配色、色票與範例預覽 |
 | `EventsSection.swift` / `RemindersSection.swift` | 行程區與提醒區 |
 | `CollapsedCardView.swift` | 收合模式的兩列 |
 | `ProjectsSection.swift` / `ProjectCardView.swift` | 專案區與單一專案卡片（兩種模式共用） |
@@ -438,6 +488,7 @@ FloatingAgenda/
 
 | 版本 | 日期 | 里程碑 | 變更摘要 |
 |------|------|--------|---------|
+| 0.17.0 | 2026-12-23 | 更新效能與卡片改版 | 專案與 review 改用 FSEvents 監看，交接檔寫入後約 0.05 秒更新（原本最多等 60 秒），沒變的檔案不重讀；`RefreshCoordinator` 統一每分鐘更新與睡眠喚醒，只查看得到的排程。卡片換成固定日期列加深淺色山景，行程時間靠左並標示進行中，標題最多三行。「設定 → 外觀 → 自訂配色」可改六種顏色，深淺色分開。新增巫師帽小貓皮膚與角色互動。紀錄見 `docs/verification/` 的三份 `20261223` 文件。測試 429 → 479 |
 | 0.16.0 | 2026-12-14 | 複製行程到 Google | 選單列新增「每天複製行程到 [行事曆]」（預設不複製，使用者要求）：每天 8:30 後一次（`EventCopySync.shouldAutoRun`，記 `lastEventCopyDay`）把今天的行程複製到選定的可寫入行事曆（通常是經網際網路帳號加入的 Google），另有「立即複製今天的行程」。複本備註帶 `[floatingagenda-copy:<EventItem.id>]`，`EventCopySync.plan` 對齊今天的複本（新增／更新／刪除，同 key 多筆只留一筆）；來源排除目標帳號的行事曆與複本本身。新增 `--copy-events [--dry-run]`。App 新增第三條寫入路徑（只動自己的複本）。測試 411 → 416 |
 | 0.15.0 | 2026-11-30 | 手動覆蓋轉換 | 選單列新增「立即轉換今天的行程（覆蓋）…」（使用者要求）：NSAlert 確認後 `EventKitEventReminderSync.run(overwrite: true)` 刪掉今天轉過的提醒（`EventReminderSync.shouldReplace`：本 App 的 url，且 key 是今天的行程或到期日在今天）再全部重建，成功也記 `lastEventsToRemindersDay`。另外要轉的行程改成今天的全部行程，已結束的也照轉（自動與手動都適用，使用者要求）。App 的提醒寫入路徑多了刪除（只限「行程」清單裡今天轉出來的）。測試 410 → 411 |
 | 0.14.2 | 2026-11-23 | 行程轉提醒定時 | 「每天把行程轉成提醒」改成每天早上 8:30 才轉（使用者要求）：`EventReminderSync.shouldAutoRun` 多一個時間門檻（`runHour`/`runMinute`），60 秒定時重讀讓它在 8:30 後一分鐘內觸發，8:30 時沒開機或在睡眠就在之後第一次 refresh 補轉；過午夜不再立刻轉。選單 tooltip 與 README 說明同步。測試 409 → 410 |

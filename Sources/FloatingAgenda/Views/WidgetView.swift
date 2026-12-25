@@ -9,6 +9,7 @@ enum CardBackground {
 
 /// 卡片根視圖：標題 ＋ 行程區 ＋ 提醒區（PLAN §4.2）。
 struct WidgetView: View {
+    @Environment(\.cardPalette) private var ink
     let eventsState: SectionState<EventItem>
     /// 明天的行程，只在今天沒有行程時預告（2026-11-10）。收合模式不用
     var tomorrowEvents: [EventItem] = []
@@ -59,9 +60,12 @@ struct WidgetView: View {
     var onOpenCalendarSettings: () -> Void = {}
     var onOpenReminderSettings: () -> Void = {}
 
-    // 捲動與一般版面切換時會重建子 View，展開狀態留在這一層。
+    @Environment(\.colorScheme) private var scheme
+    // 切換捲動容器時會重建子 View，展開狀態留在這一層。
     @State private var eventsExpanded = true
     @State private var remindersExpanded = true
+    @State private var schedulesExpanded = true
+    @State private var projectsExpanded = true
     @State private var isHoveringCard = false
     /// 展開內容的自然高度，用來決定要不要換成捲動
     @State private var expandedContentHeight: CGFloat = 0
@@ -73,6 +77,14 @@ struct WidgetView: View {
             }
             .padding(PanelMetrics.padding)
             .frame(width: PanelMetrics.width, alignment: .leading)
+            .background(alignment: .topTrailing) {
+                HorizonView()
+                    .frame(height: isCollapsed ? 45 : 62)
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: PanelMetrics.cornerRadius,
+                                                      topTrailingRadius: PanelMetrics.cornerRadius))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             .background(alignment: .center) { backgroundLayer }
             .overlay {
                 RoundedRectangle(cornerRadius: PanelMetrics.cornerRadius, style: .continuous)
@@ -87,32 +99,34 @@ struct WidgetView: View {
         if isCollapsed {
             collapsedContent
         } else {
-            scrollingIfNeeded(expandedContent)
+            expandedCard
         }
     }
 
-    /// 放得下就照原樣畫，放不下才包進 `ScrollView`。
-    ///
-    /// 不一律包：`ScrollView` 會吃掉落在內容上的 mouseDown，
-    /// 那些點本來會穿到下層的 `WindowDragArea` 拿來拖面板。
-    /// 只在真的超高時才付這個代價（此時還能從外圍 16pt 的邊拖）
-    @ViewBuilder
-    private func scrollingIfNeeded(_ inner: some View) -> some View {
-        let measured = inner.onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+    /// 保留固定的日期列與角色收回按鈕。短卡片不包 ScrollView，讓空白處仍可拖曳。
+    private var expandedCard: some View {
+        let measured = expandedContent.onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
             expandedContentHeight = $0
         }
-        if let maxContentHeight, expandedContentHeight > maxContentHeight {
-            ScrollView(.vertical) {
+        return VStack(alignment: .leading, spacing: Self.headerGap) {
+            header
+            if let maxContentHeight, expandedContentHeight > Self.listHeight(limit: maxContentHeight) {
+                ScrollView(.vertical) { measured }
+                    .frame(height: Self.listHeight(limit: maxContentHeight))
+            } else {
                 measured
             }
-            .scrollIndicators(.automatic)
-            .frame(height: maxContentHeight)
-        } else {
-            measured
         }
     }
 
-    /// 收合模式。不經過 `scrollingIfNeeded`：只有兩列
+    private static let headerHeight: CGFloat = 40
+    private static let headerGap: CGFloat = 8
+
+    static func listHeight(limit: CGFloat) -> CGFloat {
+        max(1, limit - headerHeight - headerGap)
+    }
+
+    /// 收合模式。不捲動：只有兩列
     private var collapsedContent: some View {
         VStack(alignment: .leading, spacing: 4) {
             collapsedDragStrip
@@ -149,7 +163,7 @@ struct WidgetView: View {
 
     private func projectsSection(_ state: SectionState<ProjectItem>,
                                  showsStatusNotes: Bool) -> some View {
-        ProjectsSection(state: state,
+        ProjectsSection(state: state, isExpanded: $projectsExpanded,
                         now: now,
                         showsStatusNotes: showsStatusNotes,
                         onOpen: onOpenProject,
@@ -158,18 +172,14 @@ struct WidgetView: View {
     }
 
     private func schedulesSection(_ state: SectionState<ScheduleItem>) -> some View {
-        SchedulesSection(state: state, now: now,
+        SchedulesSection(state: state, isExpanded: $schedulesExpanded, now: now,
                          actionableIDs: actionableScheduleIDs,
                          onOpen: onOpenSchedule)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// 標題、行程、提醒。三塊都取自己的理想高度，超高時整張卡一起捲（`scrollingIfNeeded`）
     private var fixedSections: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // 純顯示的區塊一律關掉 hit testing，讓下層拖曳區吃到點擊；
-            // 行程列自己要可點，所以不能整層關
-            header
             EventsSection(state: eventsState,
                           isExpanded: $eventsExpanded,
                           tomorrow: tomorrowEvents,
@@ -190,10 +200,9 @@ struct WidgetView: View {
     }
 
     /// 角色模式展開時，標題左邊多一個 24pt 的小精靈當「收回」的入口（§4.5）
-    @ViewBuilder
     private var header: some View {
-        if let characterMood {
-            HStack(alignment: .center, spacing: 10) {
+        HStack(spacing: 6) {
+            if let characterMood {
                 Button(action: onCollapseToCharacter) {
                     CharacterView(mood: characterMood, skin: characterSkin)
                         .scaleEffect(24.0 / PanelMetrics.characterSize)
@@ -201,26 +210,23 @@ struct WidgetView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("收回小精靈")
                 .help("收回小精靈")
-                HeaderView(date: now)
-                    .allowsHitTesting(false)
             }
-        } else {
             HeaderView(date: now)
                 .allowsHitTesting(false)
+            Spacer(minLength: 0)
         }
+        .padding(.trailing, 126)
+        .frame(height: Self.headerHeight)
     }
 
     /// 收合模式的專用拖曳區。
     ///
-    /// 收合後卡片只有兩列、兩列都會吃掉點擊，沒有這一塊幾乎沒有地方可以拖。
-    /// 刻意關閉 hit testing，讓下層的 `WindowDragArea` 吃到 mouseDown。
-    ///
-    /// 原本中間有一個可見的小握把，使用者 2026-09-18 回報「有點醜」後移除；
-    /// 拖曳面積保留，只是不再有視覺提示（右上角的箭頭仍在這一列裡）。
+    /// 日期文字不攔截點擊，整條 24 pt 的區域仍交給底下的 WindowDragArea。
     private var collapsedDragStrip: some View {
-        Color.clear
-            .frame(maxWidth: .infinity)
+        HeaderView(date: now, compact: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: PanelMetrics.collapsedDragStripHeight)
             .allowsHitTesting(false)
     }
@@ -232,10 +238,10 @@ struct WidgetView: View {
         Button(action: onToggleCollapsed) {
             Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 18, height: 18)
+                .foregroundStyle(ink.button)
+                .frame(width: 24, height: 24)
                 .background(
-                    Circle().fill(Color.primary.opacity(isHoveringCard ? 0.08 : 0))
+                    Circle().fill(surface.opacity(isHoveringCard ? 0.96 : 0.80))
                 )
                 .contentShape(Circle())
         }
@@ -244,7 +250,12 @@ struct WidgetView: View {
         // .opacity(0) 不會關閉 hit testing：不加這行，完整模式下右上角會有一個
         // 看不見但可點、而且擋住拖曳的按鈕
         .allowsHitTesting(isVisible)
+        .accessibilityLabel(isCollapsed ? "展開" : "收合")
         .help(isCollapsed ? "展開" : "收合")
+    }
+
+    private var surface: Color {
+        ink.sample(.background, dark: scheme == .dark).color
     }
 
     @ViewBuilder
@@ -253,12 +264,15 @@ struct WidgetView: View {
         case .blur:
             ZStack {
                 WidgetBackground(cornerRadius: PanelMetrics.cornerRadius)
+                RoundedRectangle(cornerRadius: PanelMetrics.cornerRadius, style: .continuous)
+                    .fill(surface.opacity(ink.opacity))
+                    .allowsHitTesting(false)
                 // 圖層順序：毛玻璃 → 拖曳區 → 內容
                 WindowDragArea()
             }
         case .opaque:
             RoundedRectangle(cornerRadius: PanelMetrics.cornerRadius, style: .continuous)
-                .fill(Color(nsColor: .windowBackgroundColor))
+                .fill(ink.previewBackground(dark: scheme == .dark).color)
         }
     }
 }

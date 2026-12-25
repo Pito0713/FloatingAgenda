@@ -19,6 +19,20 @@ struct ScheduleItem: Identifiable, Hashable, Sendable {
     let plistURL: URL
 }
 
+/// 只保留卡片用到的 plist 欄位；PID 和上次結束碼另行查詢。
+struct ScheduleDefinition: Sendable {
+    let label: String
+    let trigger: ScheduleTrigger
+    let logURL: URL?
+    let plistURL: URL
+
+    func item(run: ScheduleRunState) -> ScheduleItem {
+        ScheduleItem(id: label,
+                     name: String(label.dropFirst(LaunchSchedule.labelPrefix.count)),
+                     trigger: trigger, run: run, logURL: logURL, plistURL: plistURL)
+    }
+}
+
 /// plist 裡寫的觸發方式
 enum ScheduleTrigger: Hashable, Sendable {
     /// `StartCalendarInterval`，一個 slot 對應 plist 裡的一個 dict
@@ -43,6 +57,8 @@ struct CalendarSlot: Hashable, Sendable {
 enum ScheduleRunState: Hashable, Sendable {
     /// launchd 裡找不到這個 Label：plist 在，但沒有被 load
     case notLoaded
+    case queryFailed
+    case unrecognized
     case running(pid: Int)
     /// `lastExit == nil` 代表載入後還沒有跑完過
     case idle(lastExit: Int?)
@@ -54,8 +70,7 @@ enum LaunchSchedule {
     // MARK: - plist
 
     /// 不是 `local.` 開頭、或沒有 Label 的 plist 回 nil
-    static func parse(plist: [String: Any], plistURL: URL)
-        -> (label: String, trigger: ScheduleTrigger, logURL: URL?)? {
+    static func parse(plist: [String: Any], plistURL: URL) -> ScheduleDefinition? {
         guard let label = plist["Label"] as? String, label.hasPrefix(labelPrefix) else {
             return nil
         }
@@ -70,7 +85,8 @@ enum LaunchSchedule {
             trigger = .none
         }
         let logPath = (plist["StandardOutPath"] as? String) ?? (plist["StandardErrorPath"] as? String)
-        return (label, trigger, logPath.map { URL(fileURLWithPath: $0) })
+        return ScheduleDefinition(label: label, trigger: trigger,
+                                  logURL: logPath.map { URL(fileURLWithPath: $0) }, plistURL: plistURL)
     }
 
     private static func slot(_ dict: [String: Any]) -> CalendarSlot {
@@ -82,6 +98,15 @@ enum LaunchSchedule {
     }
 
     // MARK: - launchctl print
+
+    /// 本機 launchctl 查無服務時回傳 113。其他錯誤不能推論服務未載入。
+    static func runState(exitCode: Int32, output: String) -> ScheduleRunState {
+        switch exitCode {
+        case 0: parseRunState(printOutput: output)
+        case 113: .notLoaded
+        default: .queryFailed
+        }
+    }
 
     /// 只看最外層（一個 tab 縮排）的 `state`、`pid`、`last exit code`。
     /// 巢狀區塊（`environment = { … }`）裡也可能有同名的字，所以縮排要剛好一層
@@ -98,12 +123,19 @@ enum LaunchSchedule {
             case "state": state = value
             case "pid": pid = Int(value)
             // 「0」「1」「(never exited)」，也看過「78: Function not implemented」
-            case "last exit code": lastExit = Int(value.prefix { $0 == "-" || $0.isNumber })
+            case "last exit code":
+                lastExit = Int(value.prefix { $0 == "-" || $0.isNumber })
+                if lastExit == nil, value != "(never exited)" { return .unrecognized }
             default: break
             }
         }
-        if state == "running", let pid { return .running(pid: pid) }
-        return .idle(lastExit: lastExit)
+        switch state {
+        case "running":
+            guard let pid, pid > 0 else { return .unrecognized }
+            return .running(pid: pid)
+        case "not running", "waiting": return .idle(lastExit: lastExit)
+        default: return .unrecognized
+        }
     }
 
     // MARK: - 下次執行
@@ -166,8 +198,9 @@ enum LaunchSchedule {
         }
     }
 
-    /// 失敗、執行中排前面，其餘照下次執行時間；都一樣用 id 決勝（`sort` 不穩定）
-    static func order(_ lhs: ScheduleItem, _ rhs: ScheduleItem, now: Date) -> Bool {
+    /// 每輪每筆最多計算一次 nextRun，避免排序的每次比較都遍歷所有時段。
+    static func sorted(_ items: [ScheduleItem], now: Date) -> [ScheduleItem] {
+        guard items.count > 1 else { return items }
         func rank(_ item: ScheduleItem) -> Int {
             switch item.run {
             case .idle(let exit?) where exit != 0: 0
@@ -175,12 +208,17 @@ enum LaunchSchedule {
             default: 2
             }
         }
-        if rank(lhs) != rank(rhs) { return rank(lhs) < rank(rhs) }
-        switch (nextRun(lhs.trigger, after: now), nextRun(rhs.trigger, after: now)) {
-        case let (left?, right?) where left != right: return left < right
-        case (nil, .some): return false
-        case (.some, nil): return true
-        default: return lhs.id < rhs.id
-        }
+        return items.map { item in
+            (item, nextRun(item.trigger, after: now))
+        }.sorted { lhs, rhs in
+            let left = rank(lhs.0), right = rank(rhs.0)
+            if left != right { return left < right }
+            switch (lhs.1, rhs.1) {
+            case let (left?, right?) where left != right: return left < right
+            case (nil, .some): return false
+            case (.some, nil): return true
+            default: return lhs.0.id < rhs.0.id
+            }
+        }.map { $0.0 }
     }
 }

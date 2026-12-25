@@ -42,7 +42,8 @@ final class SkinLoaderTests: XCTestCase {
                           pixelSize: Int = 16,
                           fps: Int = 4,
                           frames: [String: [String]]? = nil,
-                          blink: String? = "blink.png") -> String {
+                          blink: String? = "blink.png",
+                          interactions: String? = nil) -> String {
         let defaultFrames: [String: [String]] = [
             "happy": ["happy-0.png"], "busy": ["busy-0.png"],
             "worried": ["worried-0.png"], "sleepy": ["sleepy-0.png"],
@@ -51,9 +52,10 @@ final class SkinLoaderTests: XCTestCase {
         let framesJSON = used.map { "\"\($0.key)\": [\($0.value.map { "\"\($0)\"" }.joined(separator: ", "))]" }
             .sorted().joined(separator: ", ")
         let blinkJSON = blink.map { ", \"blink\": \"\($0)\"" } ?? ""
+        let interactionsJSON = interactions.map { ", \"interactions\": \($0)" } ?? ""
         return """
         { "formatVersion": \(formatVersion), "name": "\(name)", "pixelSize": \(pixelSize),
-          "fps": \(fps), "frames": { \(framesJSON) }\(blinkJSON) }
+          "fps": \(fps), "frames": { \(framesJSON) }\(blinkJSON)\(interactionsJSON) }
         """
     }
 
@@ -390,5 +392,48 @@ extension SkinLoaderTests {
 
         XCTAssertEqual(loadError(folder), .notAPNG("happy-0.png"),
                        "副檔名叫 .png 但內容是 JPEG，應該被擋下")
+    }
+
+    // MARK: - 互動（選用）
+
+    private func interactive(_ json: String) throws -> URL {
+        try makeSkin("interactive", manifestJSON: manifest(interactions: json))
+    }
+
+    func testInteractionsAreOptional() throws {
+        XCTAssertTrue(try SkinLoader.load(folder: makeSkin()).interactions.isEmpty)
+    }
+
+    func testLoadsInteractions() throws {
+        let folder = try interactive(
+            #"{ "pet": { "fps": 6, "frames": ["happy-0.png", "busy-0.png"] } }"#)
+        let skin = try SkinLoader.load(folder: folder)
+        XCTAssertEqual(skin.interactions.count, 1)
+        XCTAssertEqual(skin.interactions[.pet]?.frames.count, 2)
+        XCTAssertEqual(skin.interactions[.pet]?.fps, 6)
+    }
+
+    /// 互動的圖要跟心情的圖守同一套規則，不能開後門
+    func testInteractionsFollowTheSameRules() throws {
+        let cases: [(String, SkinError)] = [
+            (#"{ "dance": { "fps": 6, "frames": ["happy-0.png"] } }"#, .unknownInteraction("dance")),
+            (#"{ "pet": { "fps": 6, "frames": [] } }"#, .emptyInteraction("pet")),
+            (#"{ "pet": { "fps": 13, "frames": ["happy-0.png"] } }"#, .fpsOutOfRange(13)),
+            (#"{ "pet": { "fps": 6, "frames": ["../x.png"] } }"#, .unsafeFileName("../x.png")),
+            (#"{ "pet": { "fps": 6, "frames": ["nope.png"] } }"#, .missingFile("nope.png")),
+        ]
+        for (json, expected) in cases {
+            XCTAssertEqual(loadError(try interactive(json)), expected, json)
+        }
+    }
+
+    /// 圖片總數上限要把互動的圖一起算進去
+    func testInteractionFramesCountTowardTheImageLimit() throws {
+        let names = Array(repeating: "\"happy-0.png\"", count: SkinLoader.maxImages - 5)
+        let atLimit = "{ \"pet\": { \"fps\": 6, \"frames\": [\(names.joined(separator: ","))] } }"
+        XCTAssertNil(loadError(try interactive(atLimit)))
+        let over = (names + ["\"happy-0.png\""]).joined(separator: ",")
+        XCTAssertEqual(loadError(try interactive("{ \"pet\": { \"fps\": 6, \"frames\": [\(over)] } }")),
+                       .tooManyImages(SkinLoader.maxImages + 1))
     }
 }

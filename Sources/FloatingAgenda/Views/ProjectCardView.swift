@@ -14,6 +14,7 @@ import SwiftUI
 /// 可以點的只有兩列：專案名稱開啟該專案的 `latest.md`（§4.5），
 /// review 狀態那一列開啟 project-review 的報告（ADR-032）
 struct ProjectCardView: View {
+    @Environment(\.cardPalette) private var ink
     let project: ProjectItem
     var now: Date = Date()
     /// 點專案名稱。snapshot 傳空實作
@@ -25,18 +26,23 @@ struct ProjectCardView: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(project.name)
-                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(ink.body)
+                    .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text(project.statusText.isEmpty ? "⚪️" : project.statusText)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(project.blocker == nil ? ink.detail : ink.failure)
                     .lineLimit(1)
                     .allowsHitTesting(false)
             }
             // 名稱那一列可點：點了用預設的 .md 編輯器開啟 latest.md（§4.5）
             .contentShape(Rectangle())
             .onTapGesture { onOpen(project) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onOpen(project) }
+            .help("開啟\(project.name) 的交接檔")
 
             progressBar
                 .allowsHitTesting(false)
@@ -47,15 +53,15 @@ struct ProjectCardView: View {
 
             if let updated = project.updated {
                 Text("\(Formatting.dateTitle(for: updated)) \(Formatting.timeString(for: updated)) 更新")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(ink.detail)
                     .allowsHitTesting(false)
             }
 
             if let blocker = project.blocker {
-                Text("⚠️ \(blocker)")
+                Label(blocker, systemImage: "exclamationmark.triangle")
                     .font(.system(size: 11))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ink.warning)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .allowsHitTesting(false)
@@ -65,10 +71,10 @@ struct ProjectCardView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Image(systemName: "circle")
                         .font(.system(size: 9))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(ink.detail)
                     Text(todo)
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ink.colors[.body]?.color ?? ink.detail)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -92,7 +98,7 @@ struct ProjectCardView: View {
             if review.reportURL != nil {
                 Image(systemName: "arrow.up.forward.app")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ink.button)
             }
         }
         .contentShape(Rectangle())
@@ -104,9 +110,9 @@ struct ProjectCardView: View {
 
     private func color(for tone: ReviewStatusDisplay.Tone) -> Color {
         switch tone {
-        case .failure: .red
-        case .warning: .orange
-        case .normal: .secondary
+        case .failure: ink.urgent
+        case .warning: ink.warning
+        case .normal: ink.detail
         }
     }
 
@@ -116,14 +122,14 @@ struct ProjectCardView: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.10))
                     Capsule()
-                        .fill(Color.accentColor.opacity(0.75))
+                        .fill(ink.accent.opacity(0.88))
                         .frame(width: proxy.size.width * fraction)
                 }
             }
             .frame(height: 5)
             Text("\(project.done)/\(project.total)")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11))
+                .foregroundStyle(ink.detail)
                 .monospacedDigit()
         }
     }

@@ -8,7 +8,9 @@ import SwiftUI
 /// 勾選與開啟都用 callback 注入，View 本身不認識 AgendaStore——
 /// 這讓 `--snapshot` 能傳空實作，**結構上不可能誤觸寫入路徑**。
 struct RemindersSection: View {
+    @Environment(\.cardPalette) private var ink
     let state: SectionState<ReminderItem>
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var isExpanded: Bool
     /// 顯示為已勾選的提醒，涵蓋緩衝期與寫入成功後等待 refresh 移除的期間
     let pendingIDs: Set<String>
@@ -24,21 +26,20 @@ struct RemindersSection: View {
         let ids = visibleIDs
         return VStack(alignment: .leading, spacing: 4) {
             if ids.isEmpty {
-                Text("提醒事項")
-                    .font(.system(size: 13, weight: .semibold))
+                SectionTitle(section: .reminders, title: "提醒事項")
                     .allowsHitTesting(false)
             }
             if let errorMessage {
                 Text(errorMessage)
                     .font(.system(size: 11))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(ink.urgent)
                     .allowsHitTesting(false)
             }
             content
         }
         // 動畫掛在最外層：最後一筆被勾掉時是「清單分支 → 空狀態分支」的切換，
         // 掛在清單分支內部的動畫會跟著那個分支一起被移除，最後一列就不會淡出
-        .animation(.easeOut(duration: 0.25), value: ids)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: ids)
     }
 
     /// 目前畫面上那幾列的 id，當作動畫的觸發值
@@ -55,19 +56,20 @@ struct RemindersSection: View {
         case .needsPermission:
             PermissionPrompt(message: "需要提醒事項存取權限", openSettings: onOpenSettings)
         case .failed(let message):
-            note(message)
+            note(message, failure: true)
         case .loaded(let items, _):
             if items.isEmpty {
                 note("今天沒有待辦事項 🎉")
             } else {
                 let overdueCount = isExpanded ? 0 : items.count { Formatting.isOverdue($0, now: now) }
-                AgendaSectionHeader(title: "提醒事項", count: "\(items.count) 項",
+                AgendaSectionHeader(section: .reminders, title: "提醒事項", count: "\(items.count) 項",
                                     overdueCount: overdueCount, isExpanded: $isExpanded)
                 if isExpanded {
                     let groups = ReminderGroups(items, now: now)
+                    let clock = ReminderDisplayTime(now: now)
                     VStack(alignment: .leading, spacing: 6) {
-                        group("逾期", groups.overdue, overdue: true)
-                        group("今天", groups.today, overdue: false)
+                        group(groups.overdue, overdue: true, clock: clock)
+                        group(groups.today, overdue: false, clock: clock)
                     }
                 }
             }
@@ -76,19 +78,20 @@ struct RemindersSection: View {
 
     /// 一組（逾期／今天）。空的那組整個不畫，連小標題一起
     @ViewBuilder
-    private func group(_ title: String, _ items: [ReminderItem], overdue: Bool) -> some View {
+    private func group(_ items: [ReminderItem], overdue: Bool, clock: ReminderDisplayTime) -> some View {
+        let title = overdue ? "逾期" : "今天"
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(title) \(items.count)")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(overdue ? Color.red : Color.secondary)
-                    .padding(.leading, 6)
+                    .foregroundStyle(overdue ? ink.urgent : ink.detail)
+                    .padding(.leading, 4)
                     .allowsHitTesting(false)
                 ForEach(items) { reminder in
                     ReminderRow(reminder: reminder,
                                 isOverdue: overdue,
                                 isPending: pendingIDs.contains(reminder.id),
-                                now: now,
+                                clock: clock,
                                 onToggle: { onToggle(reminder) },
                                 onOpen: { onOpen(reminder) })
                         .transition(.opacity)
@@ -98,10 +101,10 @@ struct RemindersSection: View {
     }
 
     /// 純顯示文字：關掉 hit testing，讓下層拖曳區吃到點擊
-    private func note(_ text: String) -> some View {
+    private func note(_ text: String, failure: Bool = false) -> some View {
         Text(text)
             .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(failure ? ink.failure : ink.detail)
             .allowsHitTesting(false)
     }
 }
@@ -165,7 +168,7 @@ private struct ReminderRow: View {
     let reminder: ReminderItem
     let isOverdue: Bool
     let isPending: Bool
-    let now: Date
+    let clock: ReminderDisplayTime
     let onToggle: () -> Void
     let onOpen: () -> Void
 
@@ -174,48 +177,93 @@ private struct ReminderRow: View {
     var body: some View {
         ReminderRowButtons(reminder: reminder, isPending: isPending, size: 16,
                            onToggle: onToggle, onOpen: onOpen) {
-            details
+            ReminderDetails(reminder: reminder, isOverdue: isOverdue, isPending: isPending, clock: clock)
+                .equatable()
         }
-        .padding(.vertical, 3)
-        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .padding(.horizontal, 2)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(Color.primary.opacity(isHovering ? 0.06 : 0))
         )
         .onHover { isHovering = $0 }
     }
+}
 
-    private var details: some View {
+/// 每組共用同一份時間上下文。只比較可顯示的分鐘差，仍要區分前後不到一分鐘和剛好到期。
+struct ReminderDisplayTime {
+    let now: Date
+    private let day: Date
+    private let zone: TimeZone
+    private let locale: Locale
+    private let calendarID: Calendar.Identifier
+
+    init(now: Date, calendar: Calendar = Formatting.calendar) {
+        self.now = now
+        day = calendar.startOfDay(for: now)
+        zone = calendar.timeZone
+        locale = .current
+        calendarID = calendar.identifier
+    }
+
+    func matches(_ other: Self, for reminder: ReminderItem) -> Bool {
+        guard let due = reminder.due else { return true }
+        guard day == other.day, zone == other.zone, locale == other.locale,
+              calendarID == other.calendarID else { return false }
+        guard reminder.dueHasTime, due >= day else { return true }
+        let a = due.timeIntervalSince(now)
+        let b = due.timeIntervalSince(other.now)
+        return (a == 0) == (b == 0) && a.sign == b.sign
+            && (a / 60).rounded(.towardZero) == (b / 60).rounded(.towardZero)
+    }
+}
+
+/// 只有顯示內容參與比對，按鈕和 callback 留在外層，避免沿用舊的點擊動作。
+private struct ReminderDetails: View, Equatable {
+    @Environment(\.cardPalette) private var ink
+    let reminder: ReminderItem
+    let isOverdue: Bool
+    let isPending: Bool
+    let clock: ReminderDisplayTime
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.isPending == rhs.isPending && lhs.isOverdue == rhs.isOverdue
+            && lhs.reminder == rhs.reminder && lhs.clock.matches(rhs.clock, for: lhs.reminder)
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if let mark = Formatting.priorityMark(reminder.priority) {
                     Text(mark)
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Color(nsColor: reminder.color))
+                        .foregroundStyle(ink.urgent)
                 }
                 Text(reminder.title)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13, weight: .medium))
                     .strikethrough(isPending)
-                    .foregroundStyle(isPending ? Color.secondary : Color.primary)
-                    .lineLimit(2)
+                    .foregroundStyle(isPending ? ink.detail : ink.body)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 if !reminder.listTitle.isEmpty {
                     Text(reminder.listTitle)
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color(nsColor: reminder.color))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(ink.detail)
                         .lineLimit(1)
-                        .layoutPriority(-1)
+                        .frame(maxWidth: 64, alignment: .trailing)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
             if let due = dueText {
                 Text(due)
                     .font(.system(size: 11))
-                    .foregroundStyle(isOverdue ? Color.red : Color.secondary)
+                    .foregroundStyle(isOverdue ? ink.urgent : ink.detail)
             }
             if let note = reminder.note {
                 Text(note)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ink.detail)
                     .lineLimit(1)
             }
         }
@@ -223,6 +271,7 @@ private struct ReminderRow: View {
 
     /// 11月7日 14:30 · 逾期 3 天
     private var dueText: String? {
+        let now = clock.now
         let parts = [Formatting.reminderDueLabel(for: reminder, now: now),
                      Formatting.reminderRelative(for: reminder, now: now)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")

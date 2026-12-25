@@ -1,6 +1,30 @@
 import AppKit
 import Observation
 
+/// 設定頁需要全部排程，卡片只需要未隱藏的項目。兩者都沒顯示時不做週期查詢。
+enum ScheduleDemand: Equatable, Sendable {
+    case none
+    case visible(hidden: Set<String>)
+    case all
+
+    /// 畫面收窄不需要重查；新增需求時要補齊隱藏期間可能變動的狀態。
+    func covers(_ other: ScheduleDemand) -> Bool {
+        switch (self, other) {
+        case (.all, _), (_, .none): true
+        case let (.visible(hidden), .visible(newHidden)): hidden.isSubset(of: newHidden)
+        default: false
+        }
+    }
+
+    func includes(_ label: String) -> Bool {
+        switch self {
+        case .none: false
+        case .visible(let hidden): !hidden.contains(label)
+        case .all: true
+        }
+    }
+}
+
 /// 掃描 `~/Library/LaunchAgents/*.plist`，把 `local.` 開頭的排程變成 `ScheduleItem`。
 ///
 /// ⚠️ **唯讀**：只列目錄、讀 plist、跑 `launchctl print`。
@@ -17,59 +41,78 @@ final class ScheduleStore {
 
     /// 可注入是為了測試：測試指向自己建的暫存目錄，
     /// 並換掉 `launchctl`，**不會讀到使用者真正的排程**
-    @ObservationIgnored private let directory: URL
+    @ObservationIgnored private var catalog: ScheduleCatalog
     @ObservationIgnored private let runState: @Sendable (String) -> ScheduleRunState
 
-    @ObservationIgnored nonisolated(unsafe)
-    private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
-    @ObservationIgnored nonisolated(unsafe) private var refreshTimer: Timer?
-    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var demand: ScheduleDemand = .none
+    @ObservationIgnored private var pending: ScheduleDemand?
+    @ObservationIgnored nonisolated(unsafe) private var scanTask: Task<Void, Never>?
 
     init(directory: URL? = nil,
          runState: (@Sendable (String) -> ScheduleRunState)? = nil) {
-        self.directory = directory ?? FileManager.default
+        catalog = ScheduleCatalog(directory: directory ?? FileManager.default
             .homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+            .appendingPathComponent("Library/LaunchAgents", isDirectory: true))
         self.runState = runState ?? { Self.launchctlRunState(label: $0) }
     }
 
-    deinit {
-        observers.forEach { $0.center.removeObserver($0.token) }
-        refreshTimer?.invalidate()
-    }
+    deinit { scanTask?.cancel() }
 
-    func start() {
-        guard observers.isEmpty else { return }
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        observers.append((workspaceCenter,
-                          workspaceCenter.addObserver(forName: NSWorkspace.didWakeNotification,
-                                                      object: nil,
-                                                      queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }))
-        // 60 秒重讀：執行中 → 跑完的狀態變化要看得到，同 ProjectStore 的週期
-        let timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+    func setDemand(_ newDemand: ScheduleDemand) {
+        guard newDemand != demand else { return }
+        let previous = demand
+        demand = newDemand
+        guard newDemand != .none else {
+            pending = nil
+            scanTask?.cancel()
+            return
         }
-        timer.tolerance = 5
-        refreshTimer = timer
+        // 長時間隱藏後不能先顯示舊 PID 或讓使用者點到已移除的排程。
+        if previous == .none { state = .loading }
+        if case .loaded(let items, _) = state {
+            let visible = items.filter { newDemand.includes($0.id) }
+            if visible.count != items.count { state = .loaded(items: visible, total: visible.count) }
+            if scanTask == nil, previous.covers(newDemand) { return }
+        }
         refresh()
     }
 
     func refresh() {
-        generation += 1
-        let generation = self.generation
-        let directory = self.directory
-        let runState = self.runState
-        Task.detached(priority: .utility) {
-            let result = Self.scan(directory: directory, now: Date(), runState: runState)
-            await MainActor.run { [weak self] in
-                guard let self, self.generation == generation else { return }
-                // 相等性守衛：見 ProjectStore.refresh
-                guard self.state != result else { return }
-                self.state = result
-            }
+        guard demand != .none else { return }
+        request(demand)
+    }
+
+    /// 手動刷新即使卡片收合也完整讀取一次，不改變之後的週期需求。
+    func refreshAll() {
+        catalog = ScheduleCatalog(directory: catalog.directory)
+        request(.all)
+    }
+
+    private func request(_ scope: ScheduleDemand) {
+        if let scanTask {
+            pending = scope
+            scanTask.cancel()
+            return
         }
+        let runState = self.runState
+        scanTask = Task.detached(priority: .utility) { [weak self, catalog] in
+            var updated = catalog
+            let result = updated.scan(now: Date(), demand: scope, runState: runState)
+            await self?.complete(result, catalog: updated)
+        }
+    }
+
+    /// 每次最多一輪在跑。新請求取代舊世代，等當前 launchctl 結束才開始下一輪。
+    private func complete(_ result: SectionState<ScheduleItem>, catalog: ScheduleCatalog) {
+        scanTask = nil
+        if let pending {
+            self.pending = nil
+            request(pending)
+            return
+        }
+        guard !Task.isCancelled else { return }
+        self.catalog = catalog
+        if state != result { state = result }
     }
 
     // MARK: - 掃描
@@ -78,29 +121,8 @@ final class ScheduleStore {
                                  now: Date,
                                  runState: (String) -> ScheduleRunState)
         -> SectionState<ScheduleItem> {
-        let entries: [URL]
-        do {
-            entries = try FileManager.default.contentsOfDirectory(
-                at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-        } catch {
-            // 沒有 LaunchAgents 資料夾就是沒有排程，不是錯誤
-            return .loaded(items: [], total: 0)
-        }
-
-        var items: [ScheduleItem] = []
-        for url in entries where url.pathExtension == "plist" {
-            guard let plist = readPlist(url),
-                  let parsed = LaunchSchedule.parse(plist: plist, plistURL: url) else { continue }
-            items.append(ScheduleItem(
-                id: parsed.label,
-                name: String(parsed.label.dropFirst(LaunchSchedule.labelPrefix.count)),
-                trigger: parsed.trigger,
-                run: runState(parsed.label),
-                logURL: parsed.logURL,
-                plistURL: url))
-        }
-        items.sort { LaunchSchedule.order($0, $1, now: now) }
-        return .loaded(items: items, total: items.count)
+        var catalog = ScheduleCatalog(directory: directory)
+        return catalog.scan(now: now, demand: .all, runState: runState)
     }
 
     /// 大小上限的作法同 `ProjectStore.read`：開一次檔、最多讀上限 + 1 個位元組
@@ -124,13 +146,14 @@ final class ScheduleStore {
         do {
             try process.run()
         } catch {
-            return .notLoaded
+            return .queryFailed
         }
         // 先讀完再等：輸出塞滿 pipe 緩衝區時，先 wait 會互相卡死
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return .notLoaded }
-        return LaunchSchedule.parseRunState(printOutput: String(decoding: data, as: UTF8.self))
+        guard process.terminationReason == .exit else { return .queryFailed }
+        return LaunchSchedule.runState(exitCode: process.terminationStatus,
+                                       output: String(decoding: data, as: UTF8.self))
     }
 }
 

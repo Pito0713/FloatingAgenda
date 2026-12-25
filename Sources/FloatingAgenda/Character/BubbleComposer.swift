@@ -113,7 +113,7 @@ struct BubbleRotation: Equatable {
     /// 資料更新。
     ///
     /// **不要打斷正在顯示的那一則**：若它還在新清單裡，就把游標移到它的新位置，
-    /// 等這一則的 8 秒走完再換。只有當它已經不在新清單裡（例如那筆提醒被完成了），
+    /// 等這一則的 10 秒走完再換。只有當它已經不在新清單裡（例如那筆提醒被完成了），
     /// 才立刻跳到下一則（§4.4）。
     mutating func update(lines newLines: [BubbleComposer.Line]) {
         guard newLines != lines else { return }

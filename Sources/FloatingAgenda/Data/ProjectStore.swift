@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Observation
 
 /// 掃描 `~/.agent-sessions/*/latest.md`，把各專案的交接進度變成 `ProjectItem`。
@@ -37,59 +37,96 @@ final class ProjectStore {
     /// 世代守衛能被**確定性地**測到——測試可以讓第一次掃描卡住、第二次先回來，
     /// 再放行第一次。用真實檔案系統無法穩定製造這個時序（codex 2026-09-22 指出
     /// 這條守衛原本沒有任何測試覆蓋）。沿用 `ReminderWriter` 的同一套注入模式
-    @ObservationIgnored private let scanner: @Sendable (URL) -> SectionState<ProjectItem>
+    @ObservationIgnored private let scanner: (@Sendable (URL) -> SectionState<ProjectItem>)?
 
-    /// 非 UI 狀態。`deinit` 是 nonisolated，要標 `nonisolated(unsafe)` 才能在裡面收尾
-    @ObservationIgnored nonisolated(unsafe)
-    private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
-    @ObservationIgnored nonisolated(unsafe) private var refreshTimer: Timer?
-    /// 掃描是非同步的，用世代編號丟掉過期結果（沿用 AgendaStore 的作法）
+    @ObservationIgnored private let reviewRoot: URL?
+    @ObservationIgnored private var observer: ProjectFileObserver?
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var snapshot: ProjectFileSnapshot?
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var scanning = false
+    @ObservationIgnored private var needsRescan = false
 
-    /// - Parameter reviewRoot: project-review 的報告目錄（ADR-032）。
-    ///   預設是 `~/.agent-reports/project-review`；一樣只讀不寫
+    /// 自訂測試根目錄時不碰真實的 review 目錄。
     init(root: URL? = nil,
          reviewRoot: URL? = nil,
          scanner: (@Sendable (URL) -> SectionState<ProjectItem>)? = nil) {
-        // 不寫死 `~`：`NSString.expandingTildeInPath` 在沙盒或換使用者時會給錯的路徑
         let home = FileManager.default.homeDirectoryForCurrentUser
         self.root = root ?? home.appendingPathComponent(".agent-sessions", isDirectory: true)
-        let reviewRoot = reviewRoot ?? home
-            .appendingPathComponent(".agent-reports", isDirectory: true)
-            .appendingPathComponent("project-review", isDirectory: true)
-        self.scanner = scanner ?? { Self.scan(root: $0, reviewRoot: reviewRoot) }
-    }
-
-    deinit {
-        observers.forEach { $0.center.removeObserver($0.token) }
-        refreshTimer?.invalidate()
+        let reviews = reviewRoot ?? (root == nil ?
+            home.appendingPathComponent(".agent-reports/project-review", isDirectory: true) : nil)
+        self.reviewRoot = reviews
+        self.scanner = scanner
     }
 
     func start() {
-        // 重複呼叫不該疊加 observer 與計時器：舊 token 要到 deinit 才移除，
-        // 疊加後一次喚醒會觸發多次並行掃描
-        guard observers.isEmpty else { return }
-        observeChanges()
-        startPeriodicRefresh()
+        guard !started else { return }
+        started = true
+        observeFiles()
         refresh()
     }
 
-    /// 重讀。呼叫端：啟動、60 秒計時、睡眠喚醒、角色模式展開、選單列「重新整理」
+    private func observeFiles() {
+        observer = ProjectFileObserver(roots: [root, reviewRoot].compactMap { $0 }) { [weak self] rootChanged in
+            guard let self else { return }
+            if rootChanged { self.observeFiles() }
+            self.filesChanged()
+        }
+    }
+
+    /// 通知最多只有一輪在途，期間再次變動就在結束時補掃一次。
+    func filesChanged() {
+        if scanning { needsRescan = true } else { refresh() }
+    }
+
+    /// 共用分鐘節拍的漏報保護。監看建不起來就保留原有完整重讀，並於下輪再嘗試。
+    func reconcile() {
+        guard !scanning else { return }
+        if observer == nil {
+            if started { observeFiles() }
+            refresh()
+        } else {
+            beginScan(previous: snapshot)
+        }
+    }
+
+    /// 手動重讀或喚醒時無條件重掃，世代守衛避免被較舊的讀取結果覆蓋。
     func refresh() {
+        beginScan(previous: nil)
+    }
+
+    private func beginScan(previous: ProjectFileSnapshot?) {
         generation += 1
+        scanning = true
+        needsRescan = false
         let generation = self.generation
         let root = self.root
+        let reviewRoot = self.reviewRoot
         let scanner = self.scanner
-        Task.detached(priority: .utility) {
-            let result = scanner(root)
-            await MainActor.run { [weak self] in
-                guard let self, self.generation == generation else { return }
-                // `@Observable` 不比對相等性，指派同樣的內容也會發出變更通知。
-                // 少了這道守衛，60 秒計時器每輪都會讓整個專案區白重繪一次
-                // （M7 在 AgendaStore 的清單上踩過同一個坑）
-                self.applyScan(result)
+        Task.detached(priority: .utility) { [weak self] in
+            let current = ProjectFileSnapshot(root: root, reviewRoot: reviewRoot)
+            if let current, current == previous {
+                await self?.finishScan(generation, current: current, result: nil)
+                return
             }
+            var complete = true
+            let result = scanner?(root) ?? Self.scan(root: root, reviewRoot: reviewRoot) {
+                complete = false
+            }
+            // 暫時讀不到的檔案可能在 metadata 未變時恢復，不能把缺項固定成新快照。
+            await self?.finishScan(generation, current: complete ? current : nil, result: result)
         }
+    }
+
+    private func finishScan(_ generation: Int, current: ProjectFileSnapshot?,
+                            result: SectionState<ProjectItem>?) {
+        guard self.generation == generation else { return }
+        scanning = false
+        if let result {
+            applyScan(result)
+            if case .loaded = result { snapshot = current } else { snapshot = nil }
+        }
+        if needsRescan { refresh() }
     }
 
     private func applyScan(_ result: SectionState<ProjectItem>) {
@@ -124,7 +161,8 @@ final class ProjectStore {
     ///
     /// 不標 `private` 是為了讓測試直接驗掃描結果，不必輪詢非同步狀態。
     /// `reviewRoot` 是 nil 就不讀 review 狀態——測試預設走這條，不會讀到使用者真正的報告
-    nonisolated static func scan(root: URL, reviewRoot: URL? = nil) -> SectionState<ProjectItem> {
+    nonisolated static func scan(root: URL, reviewRoot: URL? = nil,
+                                 onReadFailure: () -> Void = {}) -> SectionState<ProjectItem> {
         let manager = FileManager.default
 
         var isDirectory: ObjCBool = false
@@ -146,11 +184,14 @@ final class ProjectStore {
         var items: [ProjectItem] = []
         for entry in entries {
             // 第一層只看資料夾：`README.md`、`registry.tsv`、`hook.log` 不是專案
-            let values = try? entry.resourceValues(forKeys: [.isDirectoryKey])
-            guard values?.isDirectory == true else { continue }
-            guard var item = read(directory: entry) else { continue }
+            guard let directory = try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory else {
+                onReadFailure()
+                continue
+            }
+            guard directory, var item = read(directory: entry, onReadFailure: onReadFailure) else { continue }
             if let reviewRoot {
-                item.review = ReviewStatusParser.read(projectID: item.id, root: reviewRoot)
+                item.review = ReviewStatusParser.read(projectID: item.id, root: reviewRoot,
+                                                      onReadFailure: onReadFailure)
             }
             items.append(item)
         }
@@ -159,21 +200,10 @@ final class ProjectStore {
         return .loaded(items: items, total: items.count)
     }
 
-    nonisolated static func read(directory: URL) -> ProjectItem? {
+    nonisolated static func read(directory: URL, onReadFailure: () -> Void = {}) -> ProjectItem? {
         let file = directory.appendingPathComponent("latest.md", isDirectory: false)
-
-        // 先擋掉資料夾等非一般檔案，錯誤訊息才明確
-        let values = try? file.resourceValues(forKeys: [.isRegularFileKey])
-        guard values?.isRegularFile == true else { return nil }
-
-        // 大小上限用「開一次檔、最多讀 maxFileBytes + 1 個位元組」來保證，
-        // 而不是先 stat 再整份讀：後者在 stat 與讀取之間檔案若被換掉或長大，
-        // 上限就形同虛設（codex 2026-09-22 指出的 TOCTOU）。
-        // 多讀 1 個位元組是為了能分辨「剛好等於上限」與「超過上限」
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: maxFileBytes + 1),
-              data.count <= maxFileBytes else { return nil }
+        guard let data = ProjectDocument.read(file, limit: maxFileBytes, onReadFailure: onReadFailure)
+        else { return nil }
         // 交接文件應該是 UTF-8；真的壞了也不要整個專案消失，改用寬鬆解碼
         let text = String(data: data, encoding: .utf8)
             ?? String(decoding: data, as: UTF8.self)
@@ -196,28 +226,31 @@ final class ProjectStore {
         }
         return lhs.id < rhs.id
     }
+}
 
-    // MARK: - 重讀時機
-
-    private func observeChanges() {
-        let workspaceCenter = NSWorkspace.shared.notificationCenter
-        observers.append((workspaceCenter,
-                          workspaceCenter.addObserver(forName: NSWorkspace.didWakeNotification,
-                                                      object: nil,
-                                                      queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }))
-    }
-
-    /// 60 秒重讀。計畫 §5.2 寫的是「跟著 AgendaStore 現有的 60 秒計時一起」，
-    /// 這裡改成自己持有同週期的計時器——讓資料層不必互相認識，
-    /// 效果一樣而且 `ProjectStore` 可以單獨測試（自行決定事項）
-    private func startPeriodicRefresh() {
-        refreshTimer?.invalidate()
-        let timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+/// 交接與 review 共用單次開檔、最多讀上限加一個位元組的保護。缺檔、格式錯誤或
+/// 超大檔案要等檔案改變才重讀。其他 I/O 錯誤則讓下輪即使 metadata 相同仍能恢復。
+enum ProjectDocument {
+    static func read(_ file: URL, limit: Int, onReadFailure: () -> Void) -> Data? {
+        let descriptor = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            if errno != ENOENT && errno != ELOOP { onReadFailure() }
+            return nil
         }
-        timer.tolerance = 5
-        refreshTimer = timer
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else {
+            onReadFailure()
+            return nil
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else { return nil }
+        do {
+            guard let data = try handle.read(upToCount: limit + 1), data.count <= limit else { return nil }
+            return data
+        } catch {
+            onReadFailure()
+            return nil
+        }
     }
 }

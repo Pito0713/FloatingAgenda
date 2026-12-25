@@ -1,7 +1,40 @@
 import SwiftUI
 
-/// 展開卡片的分區開關。收起清單時仍保留筆數與逾期提示。
+enum CardSection {
+    case events, reminders, schedules, projects
+
+    var symbol: String {
+        switch self {
+        case .events: "calendar"
+        case .reminders: "checklist"
+        case .schedules: "clock.arrow.circlepath"
+        case .projects: "folder"
+        }
+    }
+}
+
+struct SectionTitle: View {
+    @Environment(\.cardPalette) private var ink
+    let section: CardSection
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: section.symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(ink.accent)
+                .frame(width: 16)
+                .accessibilityHidden(true)
+            Text(title).font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(ink.title)
+        }
+    }
+}
+
+/// 整列皆可切換。收起清單時仍保留筆數與逾期提示。
 struct AgendaSectionHeader: View {
+    @Environment(\.cardPalette) private var ink
+    let section: CardSection
     let title: String
     let count: String
     var overdueCount = 0
@@ -9,21 +42,23 @@ struct AgendaSectionHeader: View {
 
     var body: some View {
         Button { isExpanded.toggle() } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
+                SectionTitle(section: section, title: title)
+                Spacer(minLength: 2)
+                if !isExpanded && overdueCount > 0 {
+                    Text("逾期 \(overdueCount)").foregroundStyle(ink.urgent)
+                }
+                Text(count)
+                    .monospacedDigit()
+                    .foregroundStyle(ink.detail)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ink.button)
                     .accessibilityHidden(true)
-                Text(title).fontWeight(.semibold)
-                Spacer()
-                if !isExpanded && overdueCount > 0 {
-                    Text("逾期 \(overdueCount)").foregroundStyle(.red)
-                }
-                Text(count).foregroundStyle(.secondary)
             }
-            .font(.system(size: 13))
-            .frame(minHeight: 22)
+            .font(.system(size: 12, weight: .medium))
+            .frame(minHeight: 26)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

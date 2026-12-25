@@ -102,10 +102,12 @@ struct EventKitEventReminderSync {
     enum SyncError: LocalizedError {
         case noAccess
         case noSourceForList
+        case existingRemindersUnavailable
 
         var errorDescription: String? {
             switch self {
             case .noAccess: "需要行事曆與提醒事項的完整存取權限"
+            case .existingRemindersUnavailable: "無法確認既有提醒，已停止轉換"
             case .noSourceForList: "找不到可以建立提醒清單的帳號"
             }
         }
@@ -121,7 +123,7 @@ struct EventKitEventReminderSync {
         let calendar = Formatting.calendar
         let events = todaysEvents(now: now, calendar: calendar)
         let list = existingList()
-        let existing = await reminders(in: list)
+        let existing = try await reminders(in: list)
 
         let toRemove: [EKReminder]
         if overwrite {
@@ -194,14 +196,21 @@ struct EventKitEventReminderSync {
     }
 
     /// 已完成的也要算進來，否則使用者勾掉之後下次又會被建回來
-    private func reminders(in list: EKCalendar?) async -> [EKReminder] {
+    private func reminders(in list: EKCalendar?) async throws -> [EKReminder] {
         guard let list else { return [] }
         let predicate = store.predicateForReminders(in: [list])
-        return await withCheckedContinuation { continuation in
+        let result: [EKReminder]? = await withCheckedContinuation { continuation in
             store.fetchReminders(matching: predicate) { reminders in
-                continuation.resume(returning: reminders ?? [])
+                continuation.resume(returning: reminders)
             }
         }
+        return try Self.requireExistingReminders(result)
+    }
+
+    /// 既有清單查詢失敗時，不能當成空清單繼續新增或覆蓋，也不能標記當日成功。
+    static func requireExistingReminders(_ result: [EKReminder]?) throws -> [EKReminder] {
+        guard let result else { throw SyncError.existingRemindersUnavailable }
+        return result
     }
 
     /// 建在預設提醒清單所在的帳號（通常是 iCloud）

@@ -50,6 +50,15 @@ final class LaunchScheduleTests: XCTestCase {
 
     // MARK: - launchctl print
 
+    func testMissingServiceAndUnknownOutputAreNotSuccessfulQueries() {
+        XCTAssertEqual(LaunchSchedule.runState(exitCode: 113, output: ""), .notLoaded)
+        XCTAssertEqual(LaunchSchedule.runState(exitCode: 1, output: ""), .queryFailed)
+        for text in ["", "\tstate = running", "\tstate = new format",
+                     "\tstate = not running\n\tlast exit code = unknown"] {
+            XCTAssertEqual(LaunchSchedule.runState(exitCode: 0, output: text), .unrecognized)
+        }
+    }
+
     func testRunStateRunning() {
         let text = """
         gui/501/local.a = {

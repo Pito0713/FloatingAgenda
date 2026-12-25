@@ -1,357 +1,5 @@
 import AppKit
-import Combine
-import EventKit
 import SwiftUI
-
-private extension NSRect {
-    var area: CGFloat { isEmpty ? 0 : width * height }
-}
-
-/// 卡片版面常數（PLAN §4.1、§4.2）
-enum PanelMetrics {
-    static let width: CGFloat = 320
-    static let cornerRadius: CGFloat = 22
-    static let padding: CGFloat = 16
-    /// 螢幕邊界留白（預設位置用）
-    static let screenInset: CGFloat = 20
-    /// 建立面板時的暫定高度，第一次 onGeometryChange 就會被實際內容高度取代
-    static let initialHeight: CGFloat = 200
-    /// 收合模式頂部的專用拖曳區高度（PLAN §4.10）
-    static let collapsedDragStripHeight: CGFloat = 24
-    /// 角色模式：小精靈 64×64pt（16×16 像素格，每格 4pt；M9 計畫 §4.2）
-    static let characterSize: CGFloat = 64
-    /// 角色四周的留白。面板大小＝看得到的內容大小，這段邊距留給角色自己畫的陰影
-    static let characterPadding: CGFloat = 8
-    /// 角色模式展開後整張卡片的高度上限（M9 計畫 §4.5）
-    static let expandedMaxHeight: CGFloat = 620
-}
-
-/// 面板用哪個角定位。
-///
-/// 完整與收合模式用**左上角**：寬度固定，高度隨內容變，使用者拖曳時抓的也是那一角。
-///
-/// 角色模式用**右下角**。計畫 §5.4 原本寫右上角，但那是在泡泡還沒做出來時定的：
-/// 泡泡在小精靈左邊、底部對齊小精靈中線，於是**小精靈的右下角永遠就是面板的右下角**
-/// （泡泡高度 ≥ 小精靈的一半，所以面板上緣一定由泡泡決定）。
-/// 錨在右上角的話，泡泡一換行面板高度就變，底部跟著位移，小精靈就會上下跑
-/// （使用者 2026-09-23 實測回報）。錨在右下角，小精靈才真的釘在定點。
-enum PanelAnchor {
-    case topLeft
-    case topRight
-    case bottomRight
-
-    func point(of frame: NSRect) -> CGPoint {
-        switch self {
-        case .topLeft: CGPoint(x: frame.minX, y: frame.maxY)
-        case .topRight: CGPoint(x: frame.maxX, y: frame.maxY)
-        case .bottomRight: CGPoint(x: frame.maxX, y: frame.minY)
-        }
-    }
-
-    func frame(at anchor: CGPoint, size: NSSize) -> NSRect {
-        switch self {
-        case .topLeft:
-            NSRect(x: anchor.x, y: anchor.y - size.height,
-                   width: size.width, height: size.height)
-        case .topRight:
-            NSRect(x: anchor.x - size.width, y: anchor.y - size.height,
-                   width: size.width, height: size.height)
-        case .bottomRight:
-            NSRect(x: anchor.x - size.width, y: anchor.y,
-                   width: size.width, height: size.height)
-        }
-    }
-}
-
-extension DisplayMode {
-    var anchor: PanelAnchor {
-        switch self {
-        case .full, .collapsed: .topLeft
-        case .character: .bottomRight
-        }
-    }
-
-    /// 真實內容尺寸回報進來之前的暫定值
-    var provisionalSize: NSSize {
-        switch self {
-        case .full, .collapsed:
-            return NSSize(width: PanelMetrics.width, height: PanelMetrics.initialHeight)
-        case .character:
-            let side = PanelMetrics.characterSize + PanelMetrics.characterPadding * 2
-            return NSSize(width: side, height: side)
-        }
-    }
-
-    /// 角色模式沒有毛玻璃底與邊框，陰影由角色自己畫（計畫 §5.4）
-    var wantsWindowShadow: Bool { self != .character }
-}
-
-/// 面板的根視圖：依注入的顯示模式決定內容，並把量到的**寬與高**回報給 PanelController。
-///
-/// 完整與收合模式的寬度固定 320pt、高度隨內容；角色模式兩者都隨內容。
-/// 回報 `CGSize` 而不是只回報高度，是角色模式的前提（M9 計畫 §5.4）。
-///
-/// `mode` 是**注入**的，不是自己去讀 `AppSettings`：顯示模式的唯一擁有者是
-/// `PanelController`，卡片右上角的箭頭與選單列的分段控制都必須走它，
-/// 否則位置記憶與錨點切換會被繞過（codex 2026-09-22 指出箭頭原本就繞過了）。
-struct PanelRootView: View {
-    let mode: DisplayMode
-    let onToggleCollapsed: () -> Void
-    let onSizeChange: (CGSize) -> Void
-    /// 要用哪個皮膚畫小精靈（M9 計畫 §4.6）
-    var skin: Skin = CharacterAnimation.builtinSkin
-    /// 角色模式的動畫要不要跑。面板隱藏、螢幕睡眠或鎖定時傳 false（M9 計畫 §5.3）
-    var isAnimating = true
-    /// 角色模式是不是展開成卡片了。**暫時狀態，不存**（§4.5）
-    var isExpanded = false
-    var onToggleExpanded: () -> Void = {}
-    var characterMenu: () -> NSMenu? = { nil }
-    /// 展開的卡片內容最多多高，超過就捲動（使用者 2026-11-10 同意）。
-    /// 由 `PanelController` 依面板所在螢幕的可用高度算好傳進來
-    var maxContentHeight: CGFloat?
-    private let store = AgendaStore.shared
-    private let projects = ProjectStore.shared
-    private let schedules = ScheduleStore.shared
-    private let settings = AppSettings.shared
-
-    /// 輪播用。滑鼠停在泡泡上時暫停（§4.2）
-    @State private var rotation = BubbleRotation()
-    @State private var isHoveringBubble = false
-
-    var body: some View {
-        content
-            .onGeometryChange(for: CGSize.self) { proxy in
-                proxy.size
-            } action: { size in
-                onSizeChange(size)
-            }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch mode {
-        case .full, .collapsed:
-            widget
-        case .character:
-            if isExpanded { expandedCard } else { idleCharacter }
-        }
-    }
-
-    /// 專案區只在**角色模式展開時**出現。完整與收合模式一律不顯示（M9 計畫 §4.5）。
-    ///
-    /// 抽成 static 純函式並讓兩個分支共用同一個來源，是為了讓這條規則可以被測試釘住——
-    /// 分散在兩個分支裡寫的話，「完整模式不小心也傳了專案區」這種錯誤
-    /// 單元測試與 snapshot 都抓不到（`--snapshot` 直接渲染 `WidgetView`，
-    /// 根本不經過 `PanelRootView`）
-    static func showsProjects(mode: DisplayMode, expanded: Bool) -> Bool {
-        mode == .character && expanded
-    }
-
-    private var visibleProjectsState: SectionState<ProjectItem>? {
-        guard Self.showsProjects(mode: mode, expanded: isExpanded) else { return nil }
-        // 全部隱藏時不顯示「還沒有任何交接紀錄」。
-        if case .loaded(let items, _) = projects.state, items.isEmpty, !projects.allProjects.isEmpty {
-            return nil
-        }
-        return projects.state
-    }
-
-    /// 完整模式的專案輪播（使用者 2026-09-29 要求）。
-    ///
-    /// 與 `showsProjects` 畫的是同一個 `ProjectsSection`，差別只在哪個模式看得到：
-    /// 收合模式只剩兩列塞不下，角色模式待機時面板只有小精靈那麼大。
-    /// 一樣抽成 static 純函式讓規則能被測試釘住——`--snapshot` 直接渲染 `WidgetView`，
-    /// 不經過 `PanelRootView`
-    static func showsProjectTicker(mode: DisplayMode, enabled: Bool) -> Bool {
-        mode == .full && enabled
-    }
-
-    private var visibleProjectTickerState: SectionState<ProjectItem>? {
-        Self.showsProjectTicker(mode: mode, enabled: settings.showProjectTicker)
-            ? projects.state : nil
-    }
-
-    /// 排程區：完整模式，以及角色模式展開後（兩邊畫的是同一個 `SchedulesSection`）。
-    /// 收合模式只剩兩列、角色模式待機只有小精靈，都放不下。
-    /// 抽成 static 純函式的理由同 `showsProjectTicker`
-    static func showsSchedules(mode: DisplayMode, expanded: Bool, enabled: Bool) -> Bool {
-        enabled && (mode == .full || (mode == .character && expanded))
-    }
-
-    /// 拿掉使用者在選單取消勾選的排程。全部隱藏就是空清單，排程區整塊不出現
-    static func hidingSchedules(_ state: SectionState<ScheduleItem>,
-                                labels: Set<String>) -> SectionState<ScheduleItem> {
-        guard case .loaded(let items, _) = state, !labels.isEmpty else { return state }
-        let visible = items.filter { !labels.contains($0.id) }
-        return .loaded(items: visible, total: visible.count)
-    }
-
-    private var visibleSchedulesState: SectionState<ScheduleItem>? {
-        Self.showsSchedules(mode: mode, expanded: isExpanded, enabled: settings.showSchedules)
-            ? Self.hidingSchedules(schedules.state, labels: settings.hiddenScheduleLabels) : nil
-    }
-
-    /// 點排程列：有設定指令就跑指令（例如台股儀表板），否則開 log。
-    /// 有 log 開 log（交給系統預設的程式，通常是「終端機」或「Console」）。
-    /// log 是空的就在 Finder 選取它——腳本常把真正的內容寫到同資料夾的別的檔案
-    /// （台股排程的 launchd.log 是空的，內容在 update-YYYYMMDD.log，使用者 2026-10-12 回報）。
-    /// 沒有 log 就在 Finder 選取 plist
-    private func openSchedule(_ item: ScheduleItem) {
-        if let command = scheduleCommands[item.id] {
-            ScheduleCommandLauncher.run(command)
-        } else if let log = item.logURL,
-           let size = (try? log.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
-            if size > 0 {
-                NSWorkspace.shared.open(log)
-            } else {
-                NSWorkspace.shared.activateFileViewerSelecting([log])
-            }
-        } else {
-            NSWorkspace.shared.activateFileViewerSelecting([item.plistURL])
-        }
-    }
-
-    /// 點擊指令。執行檔不存在的那一條當作沒設定，點了退回開 log，而不是點了沒反應
-    private var scheduleCommands: [String: [String]] {
-        settings.scheduleOpenCommands.filter {
-            FileManager.default.isExecutableFile(atPath: $0.value[0])
-        }
-    }
-
-    private var mood: Mood {
-        Mood.decide(reminders: store.remindersState, projects: projects.state, now: Date())
-    }
-
-    // MARK: - 完整／收合模式
-
-    private var widget: some View {
-        WidgetView(eventsState: store.eventsState,
-                   tomorrowEvents: store.tomorrowEvents,
-                   remindersState: store.remindersState,
-                   pendingReminderIDs: store.pendingCompletion,
-                   reminderError: store.completionError,
-                   background: .blur,
-                   isCollapsed: mode == .collapsed,
-                   onToggleCollapsed: onToggleCollapsed,
-                   projectsState: visibleProjectTickerState,
-                   onOpenReview: { NSWorkspace.shared.open($0) },
-                   maxContentHeight: maxContentHeight,
-                   schedulesState: visibleSchedulesState,
-                   onOpenSchedule: { openSchedule($0) },
-                   actionableScheduleIDs: Set(scheduleCommands.keys),
-                   onOpenProject: { NSWorkspace.shared.open($0.fileURL) },
-                   onOpenEvent: { store.openInCalendar($0) },
-                   onToggleReminder: { store.toggleCompletion($0) },
-                   onOpenReminder: { store.openInReminders($0) },
-                   onOpenCalendarSettings: { store.openPrivacySettings(for: .event) },
-                   onOpenReminderSettings: { store.openPrivacySettings(for: .reminder) })
-            .frame(width: PanelMetrics.width)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    // MARK: - 角色模式：待機
-
-    /// 泡泡在小精靈**左邊**、垂直置中（§4.2）。
-    /// 沒有泡泡時，面板大小就等於小精靈的大小——點擊穿透靠的就是這件事（§5.4）
-    private var idleCharacter: some View {
-        // 泡泡的**底部**對齊小精靈的**垂直中線**（使用者 2026-09-23 定案）。
-        //
-        // 置中對齊會讓長泡泡把小精靈擠到中間、上下都是框；
-        // 頂端對齊則會讓長泡泡整片往下長，小精靈卡在最上面。
-        // 只有「泡泡底部 ＝ 人物中線」能讓泡泡**一律往上長**、
-        // 人物永遠在泡泡的右下方，也就是漫畫對話框的相對位置。
-        HStack(alignment: .bubbleBottomToCharacterCenter, spacing: 6) {
-            if settings.showBubble, let line = rotation.current {
-                BubbleView(text: line.text) { isHoveringBubble = $0 }
-                    // 點泡泡的效果跟點小精靈一樣（§4.2）
-                    .onTapGesture(perform: onToggleExpanded)
-                    .transition(.opacity)
-                    .id(line.id)
-                    .alignmentGuide(.bubbleBottomToCharacterCenter) { $0[.bottom] }
-            }
-            characterSprite
-                .alignmentGuide(.bubbleBottomToCharacterCenter) { $0[VerticalAlignment.center] }
-        }
-        // **一定要 fixedSize**：沒有它，這一塊會撐滿被提議的寬度
-        // （例如剛從展開的卡片收回來時是 320pt），面板就會比看得到的內容大一圈，
-        // 旁邊多出一片看不見卻擋住桌面的區域——那正是 §5.4 的點擊穿透要避免的
-        .fixedSize()
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: rotation.current?.id)
-        .onAppear { rebuildLines() }
-        .onChange(of: store.remindersState) { rebuildLines() }
-        .onChange(of: projects.state) { rebuildLines() }
-        // 每則顯示 8 秒。滑鼠停在泡泡上時暫停（§4.2、§4.4）。
-        //
-        // 計時器只在**真的看得到泡泡**時才建立：關掉「顯示對話泡泡」、
-        // 面板隱藏、螢幕睡眠時都不該有東西在跳（codex 2026-09-22 指出
-        // 原本的訂閱不受這些條件控制）
-        .onReceive(bubbleTimer) { _ in
-            guard !isHoveringBubble else { return }
-            rotation.advance()
-        }
-    }
-
-    private var characterSprite: some View {
-        CharacterLiveView(mood: mood,
-                          skin: skin,
-                          isAnimating: isAnimating,
-                          onClick: onToggleExpanded,
-                          menu: characterMenu)
-            .frame(width: PanelMetrics.characterSize + PanelMetrics.characterPadding * 2,
-                   height: PanelMetrics.characterSize + PanelMetrics.characterPadding * 2)
-    }
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// 看不到泡泡時給一個永遠不發訊號的 publisher，等於沒有計時器
-    private var bubbleTimer: AnyPublisher<Date, Never> {
-        guard settings.showBubble, isAnimating else {
-            return Empty<Date, Never>(completeImmediately: false).eraseToAnyPublisher()
-        }
-        return Timer.publish(every: BubbleRotation.interval, on: .main, in: .common)
-            .autoconnect()
-            .eraseToAnyPublisher()
-    }
-
-    private func rebuildLines() {
-        rotation.update(lines: BubbleComposer.lines(reminders: store.remindersState,
-                                                    projects: projects.state,
-                                                    now: Date()))
-    }
-
-    // MARK: - 角色模式：展開
-
-    /// 展開的卡片 ＝ 完整卡片 ＋ 專案區（§4.5）。
-    /// 所有既有互動都跟完整模式一樣，只是多了標題列的小精靈與下方的專案區
-    private var expandedCard: some View {
-        WidgetView(eventsState: store.eventsState,
-                   tomorrowEvents: store.tomorrowEvents,
-                   remindersState: store.remindersState,
-                   pendingReminderIDs: store.pendingCompletion,
-                   reminderError: store.completionError,
-                   background: .blur,
-                   projectsState: visibleProjectsState,
-                   onOpenReview: { NSWorkspace.shared.open($0) },
-                   maxContentHeight: maxContentHeight,
-                   schedulesState: visibleSchedulesState,
-                   onOpenSchedule: { openSchedule($0) },
-                   actionableScheduleIDs: Set(scheduleCommands.keys),
-                   characterMood: mood,
-                   characterSkin: skin,
-                   onCollapseToCharacter: onToggleExpanded,
-                   showsCollapseButton: false,
-                   onOpenProject: { NSWorkspace.shared.open($0.fileURL) },
-                   onOpenEvent: { store.openInCalendar($0) },
-                   onToggleReminder: { store.toggleCompletion($0) },
-                   onOpenReminder: { store.openInReminders($0) },
-                   onOpenCalendarSettings: { store.openPrivacySettings(for: .event) },
-                   onOpenReminderSettings: { store.openPrivacySettings(for: .reminder) })
-            .frame(width: PanelMetrics.width)
-            // 高度上限由 WidgetView 自己吸收（超過 maxContentHeight 就捲動），
-            // 這裡照常取理想高度
-            .fixedSize(horizontal: false, vertical: true)
-    }
-}
 
 /// 顯示／隱藏、尺寸同步、位置記憶、透明度、顯示模式切換。
 ///
@@ -364,7 +12,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// 目前的顯示模式。`AppSettings` 是持久化層，這裡是執行期的單一事實來源
     private(set) var displayMode: DisplayMode
 
-    @ObservationIgnored private let settings: AppSettings
+    @ObservationIgnored var onScheduleDemand: ((ScheduleDemand) -> Void)?
+    @ObservationIgnored let settings: AppSettings
     @ObservationIgnored private let panel: FloatingPanel
     @ObservationIgnored private let hostingView: FirstMouseHostingView<PanelRootView>
     /// 程式自己調整 frame 時不要把位置寫回設定（避免尺寸同步被當成使用者拖曳）
@@ -465,7 +114,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         displayMode = mode
         panel = FloatingPanel(contentRect: NSRect(origin: .zero, size: mode.provisionalSize))
         hostingView = FirstMouseHostingView(
-            rootView: PanelRootView(mode: mode, onToggleCollapsed: {}, onSizeChange: { _ in }))
+            rootView: PanelRootView(mode: mode, onToggleCollapsed: {}, onSizeChange: { _ in }, settings: settings))
         super.init()
 
         // 不設成 [] 的話，hosting view 自己的尺寸約束會跟我們的 setFrame 打架
@@ -560,8 +209,16 @@ final class PanelController: NSObject, NSWindowDelegate {
         max(200, screenHeight - PanelMetrics.screenInset * 2 - PanelMetrics.padding * 2)
     }
 
-    /// rootView 是值型別，重新指派才會讓 SwiftUI 讀到新的 mode
+    var scheduleDemand: ScheduleDemand {
+        guard panel.isVisible, isAnimationActive,
+              PanelRootView.showsSchedules(mode: displayMode, expanded: isCharacterExpanded,
+                                           enabled: settings.showSchedules) else { return .none }
+        return .visible(hidden: settings.hiddenScheduleLabels)
+    }
+
+    /// 顯示狀態、模式和設定的變動都會經過這裡。相同需求由協調器去重。
     private func rebuildRootView() {
+        onScheduleDemand?(scheduleDemand)
         let key = currentSizeKey
         hostingView.rootView = PanelRootView(
             mode: displayMode,
@@ -581,7 +238,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             isExpanded: isCharacterExpanded,
             onToggleExpanded: { [weak self] in self?.toggleCharacterExpanded() },
             characterMenu: { [weak self] in self?.makeCharacterMenu() },
-            maxContentHeight: maxContentHeight)
+            maxContentHeight: maxContentHeight, settings: settings)
     }
 
     /// 右鍵選單（M9 計畫 §4.2）
@@ -605,9 +262,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     @objc private func refreshFromMenu() {
-        AgendaStore.shared.refresh()
-        ProjectStore.shared.refresh()
-        ScheduleStore.shared.refresh()
+        RefreshCoordinator.shared.update(.manual)
     }
 
     @objc private func switchToFullFromMenu() {
@@ -815,19 +470,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         applyAnchor(target, size: size, mode: mode)
     }
 
-    /// 還原時要用哪個錨點：存過而且還看得到就用存的，否則回預設位置。
-    ///
-    /// 抽成 static 純函式是為了可測——模式切換時「舊模式存什麼、新模式還原到哪」
-    /// 是最容易寫錯的地方
-    static func resolveAnchorPoint(for mode: DisplayMode,
-                                   saved: CGPoint?,
-                                   size: NSSize) -> CGPoint {
-        if let saved, isUsable(frame: mode.anchor.frame(at: saved, size: size)) {
-            return saved
-        }
-        return defaultAnchorPoint(for: mode, size: size)
-    }
-
     /// - Parameter size: 角色模式從舊的「右上角」設定遷移時要用到，
     ///   右上角減掉高度才是右下角
     private func savedAnchorPoint(for mode: DisplayMode, size: NSSize) -> CGPoint? {
@@ -858,90 +500,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         isAdjustingFrame = true
         panel.setFrame(desired, display: true)
         isAdjustingFrame = false
-    }
-
-    /// 存的位置還能不能用。
-    ///
-    /// 只檢查錨點那一個點是不夠的（2026-09-18 code review 第 3 條）：
-    /// 面板尺寸會隨內容變動，錨點在畫面內、整個面板卻大半在畫面外是做得到的。
-    /// 這裡要求面板與某個螢幕的可視範圍有足夠的交集，否則就回預設位置。
-    ///
-    /// 高度門檻取 `min(40, 面板高度)`：角色模式的面板只有 80pt 見方，
-    /// 寫死 40 對它仍然成立，但若之後有更小的內容，寫死值會讓它永遠判為不可用。
-    static func isUsable(frame: NSRect) -> Bool {
-        NSScreen.screens.contains { screen in
-            let overlap = screen.visibleFrame.intersection(frame)
-            return overlap.width >= frame.width / 2
-                && overlap.height >= min(40, frame.height)
-        }
-    }
-
-    /// 夾限要以哪個螢幕為基準。
-    ///
-    /// 用**目前模式的錨點**選，而不是用「交集面積最大」：上下排列的雙螢幕上，
-    /// 卡片變高會讓下方螢幕的交集變大，依面積選就會把原本完整在上方螢幕的卡片
-    /// 整個搬到下面去（codex 2026-09-21 指出）。錨點是使用者拖曳時定位的那個角，
-    /// 也是尺寸伸縮時保持不動的點，拿它當基準最穩定。
-    private static func anchorScreen(for frame: NSRect, anchor: PanelAnchor) -> NSScreen? {
-        // 往內縮 1pt，避免面板上緣剛好貼齊 visibleFrame.maxY 時 contains 判為 false
-        let point = anchor.point(of: frame)
-        let probe = CGPoint(x: anchor == .topLeft ? point.x + 1 : point.x - 1,
-                            y: point.y - 1)
-        if let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(probe) }) {
-            return screen
-        }
-        // 錨點不在任何螢幕上（例如面板大部分已在畫面外）才退回看交集
-        return NSScreen.screens
-            .filter { $0.visibleFrame.intersects(frame) }
-            .max { $0.visibleFrame.intersection(frame).area < $1.visibleFrame.intersection(frame).area }
-    }
-
-    static func constrained(_ frame: NSRect, anchor: PanelAnchor) -> NSRect {
-        guard let screen = anchorScreen(for: frame, anchor: anchor) else {
-            return frame   // 完全不在任何螢幕上，交給 recoverIfOffscreen 處理
-        }
-
-        let visible = screen.visibleFrame
-        var result = frame
-        if result.maxX > visible.maxX { result.origin.x = visible.maxX - result.width }
-        if result.minX < visible.minX { result.origin.x = visible.minX }
-        if result.maxY > visible.maxY { result.origin.y = visible.maxY - result.height }
-        if result.minY < visible.minY { result.origin.y = visible.minY }
-        // 比螢幕還高時貼齊上緣——寧可露出上半部，日期與最近的行程都在上面
-        if result.height > visible.height { result.origin.y = visible.maxY - result.height }
-        return result
-    }
-
-    /// 只夾水平方向。完整／收合模式的寬度固定 320pt，不像高度會隨內容變動，隨時夾都安全。
-    private static func constrainedX(_ frame: NSRect, anchor: PanelAnchor) -> CGFloat {
-        guard let screen = anchorScreen(for: frame, anchor: anchor) else { return frame.origin.x }
-        let visible = screen.visibleFrame
-        if frame.maxX > visible.maxX { return visible.maxX - frame.width }
-        if frame.minX < visible.minX { return visible.minX }
-        return frame.origin.x
-    }
-
-    /// 預設位置。
-    ///
-    /// 「主螢幕」取 `NSScreen.screens.first`（有選單列的主要顯示器），
-    /// 不是 `NSScreen.main`——後者是「目前有鍵盤焦點的螢幕」，多螢幕時會把面板丟到副螢幕。
-    ///
-    /// 完整／收合模式放右上角；角色模式放**右下角**（計畫 §5.4），
-    /// 這樣泡泡往左長、卡片往左上長都還在畫面內。
-    static func defaultAnchorPoint(for mode: DisplayMode, size: NSSize) -> CGPoint {
-        guard let screen = NSScreen.screens.first ?? NSScreen.main else {
-            return CGPoint(x: PanelMetrics.screenInset + size.width,
-                           y: size.height + PanelMetrics.screenInset)
-        }
-        let visible = screen.visibleFrame
-        let inset = PanelMetrics.screenInset
-        switch mode {
-        case .full, .collapsed:
-            return CGPoint(x: visible.maxX - size.width - inset, y: visible.maxY - inset)
-        case .character:
-            // 右下角內縮。錨點就是右下角，所以不必再加上高度
-            return CGPoint(x: visible.maxX - inset, y: visible.minY + inset)
-        }
     }
 
     // MARK: - NSWindowDelegate

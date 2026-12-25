@@ -50,7 +50,7 @@ enum Entry {
 
         用法：
           FloatingAgenda              啟動 App（選單列圖示 + 懸浮卡片）
-          FloatingAgenda --dump       印出行事曆／提醒清單與近 7 天資料（唯讀）
+          FloatingAgenda --dump       印出今天行程、逾期與今天到期的提醒、專案與排程（唯讀，不請求權限）
           FloatingAgenda --snapshot <輸出路徑前綴>
                                       用 mock 資料輸出 <前綴>-light.png 與 <前綴>-dark.png
           FloatingAgenda --events-to-reminders [--dry-run]

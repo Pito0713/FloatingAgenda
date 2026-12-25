@@ -10,16 +10,7 @@ struct MenuBarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle("顯示懸浮窗", isOn: Binding(
-                get: { delegate == nil || settings.panelVisible },
-                set: { value in
-                    guard let delegate else { return }
-                    settings.panelVisible = value
-                    delegate.panelController?.setVisible(value)
-                }
-            ))
-            .toggleStyle(.switch)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            visibilitySwitch
             Picker("顯示模式", selection: Binding(
                 get: { delegate?.panelController?.displayMode ?? .full },
                 set: { delegate?.panelController?.setDisplayMode($0) }
@@ -44,25 +35,42 @@ struct MenuBarView: View {
             if store.eventSyncError != nil || store.copySyncError != nil {
                 Button("同步失敗，查看詳細資料") { delegate?.showSettings(page: .sync) }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(CardInk.urgent)
             }
             Divider()
-            HStack {
+            HStack(spacing: 8) {
                 Button("設定…", systemImage: "gearshape") { delegate?.showSettings() }
                     .keyboardShortcut(",")
-                Button("重新整理") {
-                    store.refresh()
-                    ScheduleStore.shared.refresh()
-                    ProjectStore.shared.refresh()
+                Button("重新整理", systemImage: "arrow.clockwise") {
+                    RefreshCoordinator.shared.update(.manual)
                 }
                 Spacer()
                 Button("結束") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
                     .help("結束 FloatingAgenda")
             }
+            .controlSize(.small)
         }
-        .controlSize(.small)
+        .controlSize(.regular)
         .padding(14)
         .frame(width: 280, alignment: .leading)
+    }
+
+    private var visibilitySwitch: some View {
+        Toggle(isOn: Binding(
+            get: { delegate == nil || settings.panelVisible },
+            set: { value in
+                guard let delegate else { return }
+                settings.panelVisible = value
+                delegate.panelController?.setVisible(value)
+            }
+        )) {
+            HStack(spacing: 7) {
+                Image(systemName: "macwindow").foregroundStyle(CardInk.accent)
+                Text("顯示懸浮窗").font(.system(size: 13, weight: .semibold))
+                Spacer()
+            }
+        }
+        .toggleStyle(.switch)
     }
 }

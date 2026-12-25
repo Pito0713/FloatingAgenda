@@ -11,6 +11,7 @@ import SwiftUI
 struct SchedulesSection: View {
 
     let state: SectionState<ScheduleItem>
+    @Binding var isExpanded: Bool
     let now: Date
     /// 有設定點擊指令的排程（`AppSettings.scheduleOpenCommands`）。
     /// 這些列的右邊會多一個箭頭，讓人知道點了會開東西而不是開 log
@@ -25,16 +26,9 @@ struct SchedulesSection: View {
                 Divider()
                     .padding(.bottom, 2)
                     .allowsHitTesting(false)
-                HStack {
-                    Text("排程")
-                        .font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    Text("\(total) 個")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-                .allowsHitTesting(false)
-                VStack(alignment: .leading, spacing: 4) {
+                AgendaSectionHeader(section: .schedules, title: "排程", count: "\(total) 個",
+                                    isExpanded: $isExpanded)
+                if isExpanded {
                     ForEach(items) { item in
                         ScheduleRow(item: item, now: now,
                                     isActionable: actionableIDs.contains(item.id),
@@ -47,6 +41,7 @@ struct SchedulesSection: View {
 }
 
 private struct ScheduleRow: View {
+    @Environment(\.cardPalette) private var ink
     let item: ScheduleItem
     let now: Date
     let isActionable: Bool
@@ -61,23 +56,24 @@ private struct ScheduleRow: View {
                 .frame(width: 7, height: 7)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name)
+                    .foregroundStyle(ink.body)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(Formatting.scheduleTiming(for: item, now: now))
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ink.detail)
                     .lineLimit(1)
-                Text(Formatting.scheduleRunStatus(for: item))
+                Text(Formatting.scheduleRunStatus(for: item, symbols: false))
                     .font(.system(size: 11))
-                    .foregroundStyle(isFailed ? Color.red : Color.secondary)
+                    .foregroundStyle(isFailed ? ink.urgent : ink.detail)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
             if isActionable {
                 Image(systemName: "arrow.up.forward.app")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ink.button)
             }
         }
         .padding(.vertical, 4)
@@ -88,6 +84,9 @@ private struct ScheduleRow: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .onHover { isHovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onOpen() }
         .onTapGesture(perform: onOpen)
         .help(isActionable ? "開啟排程資料" : (item.logURL == nil ? "打開設定檔" : "打開 log"))
     }
@@ -100,7 +99,7 @@ private struct ScheduleRow: View {
     private var dotColor: Color {
         switch item.run {
         case .running: .blue
-        case .notLoaded: .gray
+        case .notLoaded, .queryFailed, .unrecognized: .gray
         case .idle(let exit?) where exit != 0: .red
         case .idle: .green
         }
@@ -121,6 +120,10 @@ extension Formatting {
             return "執行中 · \(rule)"
         case .notLoaded:
             return "未載入 · \(rule)"
+        case .queryFailed:
+            return "查詢失敗 · \(rule)"
+        case .unrecognized:
+            return "狀態不明 · \(rule)"
         case .idle(let exit?) where exit != 0:
             return (["上次失敗（代碼 \(exit)）"] + [next ?? rule]).joined(separator: " · ")
         case .idle:
@@ -138,13 +141,15 @@ extension Formatting {
     }
 
     /// 展開卡片排程列的第三行：執行狀態
-    static func scheduleRunStatus(for item: ScheduleItem) -> String {
+    static func scheduleRunStatus(for item: ScheduleItem, symbols: Bool = true) -> String {
         switch item.run {
         case .running(let pid): "執行中 · PID \(pid)"
         case .notLoaded: "未載入（launchd 裡找不到）"
+        case .queryFailed: "無法查詢排程狀態"
+        case .unrecognized: "無法辨識排程狀態"
         case .idle(nil): "已載入 · 還沒跑完過"
-        case .idle(0?): "上次結束 ✅ 正常"
-        case .idle(let exit?): "上次結束 ❌ 失敗（代碼 \(exit)）"
+        case .idle(0?): symbols ? "上次結束 ✅ 正常" : "上次結束正常"
+        case .idle(let exit?): symbols ? "上次結束 ❌ 失敗（代碼 \(exit)）" : "上次結束失敗（代碼 \(exit)）"
         }
     }
 

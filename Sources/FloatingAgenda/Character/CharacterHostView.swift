@@ -30,6 +30,11 @@ import SwiftUI
 ///
 /// 刻意不用 SwiftUI 的 `DragGesture` ＋ `onTapGesture`：
 /// 在 nonactivating 的面板上，第一下點擊常常被系統吃掉（M1、M3 都踩過）。
+///
+/// ## 互動
+///
+/// 皮膚有提供 `interactions` 時，滑鼠靠近、來回摸頭、拎起與放下會播對應的片段
+/// （規則在 `CharacterInteraction`）。沒提供的皮膚完全走原本的心情動畫。
 final class CharacterHostView: NSView {
     var mood: Mood = .happy {
         didSet { if mood != oldValue { needsDisplay = true } }
@@ -38,16 +43,30 @@ final class CharacterHostView: NSView {
     var skin: Skin = CharacterAnimation.builtinSkin {
         didSet {
             guard skin != oldValue else { return }
+            interaction = CharacterInteraction()
             needsDisplay = true
             updateTimer()   // 每個皮膚的 fps 可能不同
         }
     }
     /// 面板隱藏、螢幕睡眠或鎖定時設成 false，計時器就會停掉（§5.3）
     var isAnimating = true {
-        didSet { if isAnimating != oldValue { updateTimer() } }
+        didSet {
+            guard isAnimating != oldValue else { return }
+            interaction = CharacterInteraction()   // 藏起來再出現時不要接著播一半的片段
+            updateTimer()
+        }
     }
     var onClick: (() -> Void)?
     var menuProvider: (() -> NSMenu?)?
+
+    private(set) var interaction = CharacterInteraction()
+    /// 測試用的接縫：時間與系統拖曳都不能在單元測試裡真的跑
+    var interactionClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var dragWindow: (NSWindow, NSEvent) -> Void = { window, event in
+        window.performDrag(with: event)
+    }
+    var isMouseButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    private var interactionArea: NSTrackingArea?
 
     private var timer: Timer?
 
@@ -69,6 +88,7 @@ final class CharacterHostView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window == nil { interaction = CharacterInteraction() }
         updateTimer()
     }
 
@@ -80,13 +100,16 @@ final class CharacterHostView: NSView {
         // 沒有視窗（還沒掛上或已經移除）就不要跑計時器
         guard isAnimating, window != nil else { return }
 
-        let interval = CharacterAnimation.interval(for: skin)
-        currentTick = CharacterAnimation.tick(at: Date(), interval: interval)
+        let interval = activeClip.map { 1 / Double(max(1, $0.fps)) }
+            ?? CharacterAnimation.interval(for: skin)
+        currentTick = CharacterAnimation.tick(
+            at: Date(), interval: CharacterAnimation.interval(for: skin))
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.currentTick = CharacterAnimation.tick(
                     at: Date(), interval: CharacterAnimation.interval(for: self.skin))
+                self.advanceInteraction()
                 self.needsDisplay = true
             }
         }
@@ -95,6 +118,41 @@ final class CharacterHostView: NSView {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         needsDisplay = true
+    }
+
+    // MARK: - 互動
+
+    private var activeClip: CharacterClip? {
+        interaction.clip.flatMap { skin.interactions[$0] }
+    }
+
+    /// 現在該畫的圖：有互動片段就播片段，否則是心情動畫
+    var displayedImage: CGImage? {
+        if isAnimating, let name = interaction.clip, let clip = skin.interactions[name] {
+            return clip.frame(elapsed: interactionClock() - interaction.startedAt,
+                              loops: name.loops)
+        }
+        return CharacterAnimation.image(skin: skin, mood: mood, tick: isAnimating ? currentTick : 0)
+    }
+
+    /// 片段播完就換下一段。計時器每一格呼叫一次。
+    ///
+    /// 「放下」在這裡判斷，不靠 mouseUp 也不靠 `performDrag` 返回：
+    /// SDK 說明它把拖曳交給 Window Server 後會**立刻返回**，而且可能收不到 mouseUp
+    func advanceInteraction() {
+        updateInteraction {
+            if $0.isLifted, !isMouseButtonDown() { $0.start(.drop, at: interactionClock()) }
+        }
+    }
+
+    /// 改變互動狀態的唯一入口：皮膚沒有互動或動畫停用時什麼都不做，
+    /// 換了片段才重設計時器（每段的 fps 不同）
+    private func updateInteraction(_ change: (inout CharacterInteraction) -> Void) {
+        guard isAnimating, !skin.interactions.isEmpty else { return }
+        let previous = interaction.clip
+        change(&interaction)
+        interaction.advance(at: interactionClock(), clips: skin.interactions)
+        if interaction.clip != previous { updateTimer() }
     }
 
     // MARK: - 繪圖
@@ -109,14 +167,14 @@ final class CharacterHostView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
 
-        let tick = isAnimating ? currentTick : 0
-        guard let image = CharacterAnimation.image(skin: skin, mood: mood, tick: tick) else {
+        guard let image = displayedImage else {
             return   // 皮膚壞掉也不要畫出奇怪的東西
         }
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let offset = isAnimating
-            ? CharacterAnimation.offset(mood: mood, tick: tick, reduceMotion: reduceMotion)
+        // 互動片段自己畫好了姿勢，不再疊上心情的彈跳或抖動
+        let offset = isAnimating && activeClip == nil
+            ? CharacterAnimation.offset(mood: mood, tick: currentTick, reduceMotion: reduceMotion)
             : 0
 
         let side = PanelMetrics.characterSize
@@ -143,8 +201,12 @@ final class CharacterHostView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let start = mouseDownLocation, !didDrag else { return }
         guard CharacterHostView.isDrag(from: start, to: event.locationInWindow) else { return }
+        guard let window else { return }
         didDrag = true
-        window?.performDrag(with: event)
+        updateInteraction { $0.start(.lift, at: interactionClock()) }
+        displayIfNeeded()
+        dragWindow(window, event)
+        advanceInteraction()
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -152,8 +214,46 @@ final class CharacterHostView: NSView {
             mouseDownLocation = nil
             didDrag = false
         }
+        advanceInteraction()
         guard mouseDownLocation != nil, !didDrag else { return }
         onClick?()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let interactionArea { removeTrackingArea(interactionArea) }
+        // 面板從不成為 key window，一定要 activeAlways 才收得到
+        let area = NSTrackingArea(rect: spriteBounds,
+                                  options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        interactionArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        updateInteraction { $0.setHovering(true, at: interactionClock()) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        updateInteraction { $0.setHovering(false, at: interactionClock()) }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let location = convert(event.locationInWindow, from: nil)
+        let area = spriteBounds
+        guard area.contains(location) else { return }
+        let point = CGPoint(x: (location.x - area.minX) / area.width,
+                            y: (location.y - area.minY) / area.height)
+        updateInteraction {
+            // 放下之後滑鼠可能還在身上，這時不會再收到 mouseEntered
+            if !$0.isHovering { $0.setHovering(true, at: interactionClock()) }
+            _ = $0.stroke(to: point, at: interactionClock())
+        }
+    }
+
+    private var spriteBounds: NSRect {
+        NSRect(x: PanelMetrics.characterPadding, y: PanelMetrics.characterPadding,
+               width: PanelMetrics.characterSize, height: PanelMetrics.characterSize)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

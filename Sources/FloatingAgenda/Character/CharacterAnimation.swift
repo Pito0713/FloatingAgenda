@@ -91,45 +91,36 @@ enum CharacterAnimation {
         for mood in Mood.allCases {
             frames[mood] = BuiltinCharacter.frames(for: mood).map { image(rows: $0, mood: mood) }
         }
-        // 內建角色的眨眼格是**每種心情各一張**（顏色不同），而 `Skin` 只放一張。
-        // 這裡放 busy 的那張只是為了滿足型別；實際繪圖走
-        // `rows(mood:tick:)`，仍然會拿到該心情自己的眨眼格
-        let blink = BuiltinCharacter.blinkFrame(for: .busy).map { image(rows: $0, mood: .busy) }
         return Skin(id: BuiltinCharacter.id,
                     name: BuiltinCharacter.name,
                     frames: frames,
-                    blink: blink,
+                    blink: builtinBlinks[.busy],
                     fps: Int(1 / frameInterval))
     }()
 
-    /// 某個 tick 要畫的圖。外部皮膚沒有「每種心情各一張眨眼格」的概念，
-    /// 所以眨眼時一律用它自己的那一張
+    /// 內建皮膚每種心情有自己的眨眼格。只在建立皮膚時解碼，不在繪圖迴圈組字串。
+    @MainActor private static let builtinBlinks: [Mood: CGImage] = {
+        var images: [Mood: CGImage] = [:]
+        for mood in Mood.allCases {
+            guard let rows = BuiltinCharacter.blinkFrame(for: mood) else { continue }
+            images[mood] = image(rows: rows, mood: mood)
+        }
+        return images
+    }()
+
     @MainActor
     static func image(skin: Skin, mood: Mood, tick: Int) -> CGImage? {
-        if skin.id == BuiltinCharacter.id {
-            return image(rows: rows(mood: mood, tick: tick), mood: mood)
-        }
-        if isBlinking(tick: tick, mood: mood), let blink = skin.blink {
-            return blink
+        if isBlinking(tick: tick, mood: mood) {
+            let blink = skin.id == BuiltinCharacter.id ? builtinBlinks[mood] : skin.blink
+            if let blink { return blink }
         }
         return skin.image(mood: mood, index: tick)
     }
 
-    /// 格子轉 CGImage 每格都重算太浪費，而且會讓常駐動畫一直配置記憶體。
-    /// 格子資料是固定的，快取起來
-    @MainActor private static var cache: [String: CGImage] = [:]
-
-    @MainActor
-    static func image(rows: [String], mood: Mood) -> CGImage {
-        let key = "\(mood.rawValue)|\(rows.joined())"
-        if let hit = cache[key] { return hit }
-        // 格子資料在 PixelSpriteTests 驗過，這裡走不到失敗分支；
-        // 真的失敗就給一張空圖，絕不讓常駐的角色把 App 打掛
-        let image = (try? PixelSprite.Grid(rows))
+    private static func image(rows: [String], mood: Mood) -> CGImage {
+        (try? PixelSprite.Grid(rows))
             .flatMap { PixelSprite.image($0, palette: .init(body: mood.bodyColor)) }
             ?? blankImage()
-        cache[key] = image
-        return image
     }
 
     private static func blankImage() -> CGImage {

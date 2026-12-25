@@ -44,6 +44,7 @@ final class AppSettings {
         static let panelVisible = "panelVisible"
         static let panelCollapsed = "panelCollapsed"
         static let opacity = "opacity"
+        static let cardThemes = "cardThemes"
         static let hiddenCalendarIDs = "hiddenCalendarIDs"
         static let hiddenReminderListIDs = "hiddenReminderListIDs"
         static let panelTopLeftX = "panelTopLeftX"
@@ -69,8 +70,22 @@ final class AppSettings {
 
     private let defaults: any SettingsStore
 
+    /// 只讀取一次。SwiftUI 透過 Observation 即時更新，不必重建面板或刷新資料。
+    var cardThemes: CardThemes {
+        didSet {
+            guard cardThemes != oldValue else { return }
+            let values = cardThemes.stored
+            if values.isEmpty {
+                defaults.removeObject(forKey: Key.cardThemes)
+            } else {
+                defaults.set(values, forKey: Key.cardThemes)
+            }
+        }
+    }
+
     init(defaults: any SettingsStore = UserDefaults.standard) {
         self.defaults = defaults
+        cardThemes = CardThemes(stored: defaults.object(forKey: Key.cardThemes))
         defaults.register(defaults: [
             Key.panelVisible: true,
             Key.opacity: 1.0,

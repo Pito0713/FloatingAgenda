@@ -9,19 +9,23 @@ enum DevDump {
     static func run() async -> Int32 {
         _ = NSApplication.shared
 
-        let store = AgendaStore()
-        await store.start()
+        let reader = AgendaReader(store: EKEventStore(), settings: .shared)
+        let now = Date()
+        let access = AgendaAccess.current
+        let events = reader.readEvents(now: now, access: access)
+        var reminders: SectionState<ReminderItem> = .loading
+        let lists = reader.readReminders(now: now, access: access) { reminders = $0 }
 
         print("授權狀態")
         print("  行事曆　　：\(describe(EKEventStore.authorizationStatus(for: .event)))")
         print("  提醒事項　：\(describe(EKEventStore.authorizationStatus(for: .reminder)))")
         print("")
 
-        printCalendarSection("行事曆（\(store.calendars.count)）", store.calendars)
-        printCalendarSection("提醒清單（\(store.reminderLists.count)）", store.reminderLists)
+        printCalendarSection("行事曆（\(events.sources.count)）", events.sources)
+        printCalendarSection("提醒清單（\(lists.count)）", lists)
 
         print("今天的行程")
-        switch store.eventsState {
+        switch events.state {
         case .loading:
             print("  （尚未載入）")
         case .needsPermission:
@@ -40,9 +44,10 @@ enum DevDump {
         print("")
 
         print("今天的提醒（逾期 ＋ 今天到期）")
-        // fetchReminders 是非同步回來的，start() 之後可能還沒到
-        await waitForReminders(store)
-        switch store.remindersState {
+        // 背景回呼需要 reader 持續存活。只讀一次，不啟動 App 的自動同步或權限要求。
+        await waitForReminders { reminders }
+        withExtendedLifetime(reader) {}
+        switch reminders {
         case .loading:
             print("  （等待逾時，尚未載入）")
         case .needsPermission:
@@ -181,9 +186,9 @@ enum DevDump {
     }
 
     /// 最多等 5 秒
-    private static func waitForReminders(_ store: AgendaStore) async {
+    private static func waitForReminders(_ state: () -> SectionState<ReminderItem>) async {
         for _ in 0..<50 {
-            if case .loading = store.remindersState {
+            if case .loading = state() {
                 try? await Task.sleep(for: .milliseconds(100))
             } else {
                 return
