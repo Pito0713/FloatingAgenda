@@ -46,7 +46,10 @@ final class AgendaStore {
     /// 顯示為已勾選的提醒。涵蓋兩個階段：緩衝期內（尚未寫入、可取消），
     /// 以及寫入成功後等待 refresh 把該列移除的短暫期間（已無法取消）。
     /// **是否還能取消要看 `completionTasks` 有沒有存活的 Task，不能只看這個集合。**
-    private(set) var pendingCompletion: Set<String> = []
+    var pendingCompletion: Set<String> { Set(tickedReminders.keys) }
+    /// 勾選當下的內容。重複提醒完成後沿用同一個 id、只換到期日，
+    /// 所以要靠到期日分辨畫面上的是勾過的那一次，還是下一次。
+    private var tickedReminders: [String: ReminderItem] = [:]
     /// 勾選寫入失敗的訊息。刻意不動 `remindersState`——單筆失敗不該讓整個清單消失，
     /// 否則其他還在緩衝期的提醒會連取消入口一起不見，然後照樣被寫入
     private(set) var completionError: String?
@@ -214,7 +217,7 @@ final class AgendaStore {
         for staleID in stale {
             completionTasks.removeValue(forKey: staleID)?.cancel()
         }
-        pendingCompletion.formIntersection(visibleIDs)
+        tickedReminders = tickedReminders.filter { visibleIDs.contains($0.key) }
     }
 
     /// **所有**對 `remindersState` 的寫入都必須走這裡。
@@ -229,7 +232,10 @@ final class AgendaStore {
     func setRemindersState(_ state: SectionState<ReminderItem>) {
         switch state {
         case .loaded(let items, _):
-            if !pendingCompletion.isEmpty { prunePendingCompletion(keeping: Set(items.map(\.id))) }
+            if !tickedReminders.isEmpty {
+                let sameOccurrence = items.filter { tickedReminders[$0.id]?.due == $0.due }
+                prunePendingCompletion(keeping: Set(sameOccurrence.map(\.id)))
+            }
         case .loading, .needsPermission, .failed:
             // 畫面上不會有任何一列，使用者無法取消 → 一律不准寫入
             prunePendingCompletion(keeping: [])
@@ -293,17 +299,17 @@ final class AgendaStore {
     /// 1.2 秒內再點一次就取消，完全不寫入。
     func toggleCompletion(_ reminder: ReminderItem) {
         let id = reminder.id
-        if pendingCompletion.contains(id) {
+        if tickedReminders[id] != nil {
             // 只有還有存活的 Task 才取消得掉。寫入已經送出去的（Task 已移除）
             // 不能把本地標記拿掉——那會讓畫面顯示「取消了」但資料其實已完成
             guard let task = completionTasks.removeValue(forKey: id) else { return }
             task.cancel()
-            pendingCompletion.remove(id)
+            tickedReminders[id] = nil
             return
         }
 
         setCompletionError(nil)
-        pendingCompletion.insert(id)
+        tickedReminders[id] = reminder
         let delay = completionDelay
         completionTasks[id] = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
@@ -318,19 +324,19 @@ final class AgendaStore {
         completionTasks.removeValue(forKey: id)
         // 緩衝期間這筆可能已被取消，或被 refresh 移出今天的範圍。
         // 只要本地標記已經不在，就代表使用者看到的狀態不是「勾選中」，一律不寫入。
-        guard pendingCompletion.contains(id) else { return }
+        guard tickedReminders[id] != nil else { return }
 
         do {
             try writer.markCompleted(id: id)
-            // 寫入成功後 .EKEventStoreChanged 會觸發 refresh，這一列自然淡出消失。
-            // pendingCompletion 留著，避免 refresh 前的短暫空窗讓勾選狀態閃回未完成。
+            // 寫入成功後 .EKEventStoreChanged 會觸發 refresh，這一列淡出消失，
+            // 或（重複提醒）換成下一次。勾選標記留到那時，避免短暫空窗閃回未完成。
         } catch {
             failCompletion(id, message: "勾選失敗：\(error.localizedDescription)")
         }
     }
 
     private func failCompletion(_ id: String, message: String) {
-        pendingCompletion.remove(id)
+        tickedReminders[id] = nil
         setCompletionError(message)
     }
 

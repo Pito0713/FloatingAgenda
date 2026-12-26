@@ -217,6 +217,61 @@ final class CompletionTests: XCTestCase {
         await waitUntil("a 被寫入") { writer.markedIDs.contains("a") }
     }
 
+    // MARK: - 重複提醒
+    //
+    // 完成一筆重複提醒時，EventKit 沿用同一個 id，只把到期日推到下一次。
+    // 2026-12-25 22:00 補勾 12/24 23:00 的每日提醒，下一次（12/25 23:00）仍在今天的範圍內，
+    // 那一列沒有離開清單，於是一直顯示已勾選、再點也沒反應。
+
+    /// 每日 23:00 的提醒，`day` 是這一次的日期
+    private func daily(day: Int) -> ReminderItem {
+        Fixture.reminder("每日提醒", due: Fixture.date(2026, 12, day, 23, 0),
+                         dueHasTime: true, id: "daily")
+    }
+
+    @MainActor
+    func testNextOccurrenceOfRepeatingReminderCanBeCompleted() async {
+        let writer = SpyReminderWriter()
+        let store = makeStore(writer: writer)
+
+        store.setRemindersState(.loaded(items: [daily(day: 24)], total: 1))
+        store.toggleCompletion(daily(day: 24))
+        await waitUntil("第一次被寫入") { writer.markedIDs == ["daily"] }
+
+        store.setRemindersState(.loaded(items: [daily(day: 25)], total: 1))
+        XCTAssertFalse(store.pendingCompletion.contains("daily"), "下一次還沒完成，不能顯示已勾選")
+
+        store.toggleCompletion(daily(day: 25))
+        await waitUntil("下一次也能勾選") { writer.markedIDs == ["daily", "daily"] }
+    }
+
+    /// 寫入前就開始的讀取可能晚到，內容還是同一次。這時不能閃回未勾選
+    @MainActor
+    func testLateReadOfSameOccurrenceKeepsTick() async {
+        let writer = SpyReminderWriter()
+        let store = makeStore(writer: writer)
+
+        store.toggleCompletion(daily(day: 24))
+        await waitUntil("被寫入") { writer.markedIDs == ["daily"] }
+        store.setRemindersState(.loaded(items: [daily(day: 24)], total: 1))
+
+        XCTAssertTrue(store.pendingCompletion.contains("daily"))
+    }
+
+    /// 緩衝期內在手機上先完成了：同一個 id 已經是下一次，不能把下一次也寫成完成
+    @MainActor
+    func testRepeatingReminderAdvancedDuringBufferIsNotWritten() async {
+        let writer = SpyReminderWriter()
+        let store = makeStore(writer: writer)
+
+        store.toggleCompletion(daily(day: 24))
+        store.setRemindersState(.loaded(items: [daily(day: 25)], total: 1))
+
+        XCTAssertTrue(store.pendingCompletion.isEmpty)
+        await waitForSentinel(store, writer)
+        XCTAssertFalse(writer.markedIDs.contains("daily"), "使用者勾的是上一次，不是這一次")
+    }
+
     // MARK: - 寫入失敗
 
     @MainActor
