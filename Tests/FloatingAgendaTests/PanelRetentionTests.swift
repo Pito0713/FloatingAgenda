@@ -148,6 +148,10 @@ final class PanelRetentionTests: XCTestCase {
             .loaded(items: mock, total: mock.count)
         }
         projects.refresh()
+        // 專案在背景載入。機器忙的時候固定等 0.3 秒不夠，會量到還沒有專案的卡片
+        let deadline = Date().addingTimeInterval(5)
+        while projects.state == .loading, Date() < deadline { settle() }
+        XCTAssertNotEqual(projects.state, .loading, "前提：專案已載入")
         let settings = Fixture.settings()
         let screen = try XCTUnwrap(NSScreen.main).visibleFrame
         let corner = CGPoint(x: screen.maxX - PanelMetrics.width - 20, y: screen.maxY - 20)
@@ -180,6 +184,43 @@ final class PanelRetentionTests: XCTestCase {
         let controller = PanelController(settings: settings)
         settle()
         XCTAssertEqual(controller.panelFrame.width, PanelMetrics.width, accuracy: 1)
+    }
+
+    // MARK: - 快速啟動
+
+    /// 在設定新增或移除後，開著的卡片要立刻跟上。收合模式只有兩列，不受影響。
+    func testQuickLaunchChangesAppearOnTheOpenCard() {
+        fill(3)
+        let settings = Fixture.settings()
+        let controller = PanelController(settings: settings)
+        settle()
+        let before = controller.panelFrame.height
+
+        settings.quickLaunchItems = MockData.quickLaunchItems()
+        settle()
+        XCTAssertGreaterThan(controller.panelFrame.height, before + 50)
+
+        settings.quickLaunchItems = []
+        settle()
+        XCTAssertEqual(controller.panelFrame.height, before, accuracy: 1)
+
+        controller.setDisplayMode(.collapsed)
+        settle()
+        let collapsed = controller.panelFrame.height
+        settings.quickLaunchItems = MockData.quickLaunchItems()
+        settle()
+        XCTAssertEqual(controller.panelFrame.height, collapsed, accuracy: 1)
+    }
+
+    /// 只有快速啟動也算右欄有內容
+    func testQuickLaunchAloneFillsTheRightColumn() {
+        fill(3)
+        let settings = Fixture.settings()
+        settings.twoColumnCard = true
+        settings.quickLaunchItems = MockData.quickLaunchItems()
+        let controller = PanelController(settings: settings)
+        settle()
+        XCTAssertEqual(controller.panelFrame.width, PanelMetrics.twoColumnWidth, accuracy: 1)
     }
 
     // MARK: - 角色大小

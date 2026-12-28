@@ -1,16 +1,17 @@
 import SwiftUI
 
-/// 排程區（使用者 2026-10-12 要求）：自己設的 launchd 排程，一個一列。
+/// 工具區：上面是自己設的 launchd 排程（使用者 2026-10-12 要求），一個一列；
+/// 下面是快速啟動的按鈕（使用者 2026-12-28 要求放上卡片），點一下就執行。
 ///
-/// 沒有排程、還在讀、讀不到時**整塊不存在**——同完整模式的專案區，
-/// 沒設過排程的人卡片下面不該多掛一行字。
-/// 這個 View 不認識 `ScheduleStore`，狀態與互動都是注入的。
+/// 兩者都沒有時**整塊不存在**——同完整模式的專案區，沒設過的人卡片下面不該多掛一行字。
+/// 這個 View 不認識 `ScheduleStore` 與 `AppSettings`，內容與互動都是注入的。
 ///
-/// 2026-11-10 起全部列出（原本最多 4 個），每列分成「觸發規則 · 下次執行」與
+/// 2026-11-10 起排程全部列出（原本最多 4 個），每列分成「觸發規則 · 下次執行」與
 /// 「執行狀態（PID／上次結束代碼）」兩行——展開的卡片是看詳情的地方（使用者要求）
-struct SchedulesSection: View {
+struct ToolsSection: View {
 
-    let state: SectionState<ScheduleItem>
+    let schedules: [ScheduleItem]
+    var launchers: [QuickLaunchItem] = []
     @Binding var isExpanded: Bool
     let now: Date
     /// 有設定點擊指令的排程（`AppSettings.scheduleOpenCommands`）。
@@ -20,9 +21,10 @@ struct SchedulesSection: View {
     var showsDivider = true
     /// 點一列：有指令跑指令，沒有就開 log。snapshot 傳空實作
     var onOpen: (ScheduleItem) -> Void = { _ in }
+    var onLaunch: (QuickLaunchItem) -> Void = { _ in }
 
     var body: some View {
-        if case .loaded(let items, let total) = state, !items.isEmpty {
+        if !schedules.isEmpty || !launchers.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 // 分隔線跟著整塊一起消失，理由同 ProjectsSection.container
                 if showsDivider {
@@ -30,17 +32,62 @@ struct SchedulesSection: View {
                         .padding(.bottom, 2)
                         .allowsHitTesting(false)
                 }
-                AgendaSectionHeader(section: .schedules, title: "排程", count: "\(total) 個",
+                AgendaSectionHeader(section: .schedules, title: "工具",
+                                    count: "\(schedules.count + launchers.count) 個",
                                     isExpanded: $isExpanded)
                 if isExpanded {
-                    ForEach(items) { item in
+                    ForEach(schedules) { item in
                         ScheduleRow(item: item, now: now,
                                     isActionable: actionableIDs.contains(item.id),
                                     onOpen: { onOpen(item) })
                     }
+                    if !launchers.isEmpty { launchButtons }
                 }
             }
         }
+    }
+
+    private var launchButtons: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8)], spacing: 8) {
+            // 同一個檔案可以加兩次，名稱也可能重複，只有位置是唯一的
+            ForEach(Array(launchers.enumerated()), id: \.offset) { _, item in
+                LaunchButton(item: item) { onLaunch(item) }
+            }
+        }
+    }
+}
+
+private struct LaunchButton: View {
+    @Environment(\.cardPalette) private var ink
+    let item: QuickLaunchItem
+    let action: () -> Void
+
+    static let height: CGFloat = 28
+    @State private var isHovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(ink.accent)
+                Text(item.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(ink.body)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: Self.height)
+            .background(shape.fill(Color.primary.opacity(isHovering ? 0.14 : 0.07)))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .accessibilityLabel("啟動\(item.name)")
+        .help("執行：\(item.command.joined(separator: " "))")
     }
 }
 

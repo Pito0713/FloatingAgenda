@@ -86,7 +86,7 @@ struct PanelRootView: View {
             ? projects.state : nil
     }
 
-    /// 排程區：完整模式，以及角色模式展開後（兩邊畫的是同一個 `SchedulesSection`）。
+    /// 排程區：完整模式，以及角色模式展開後（兩邊畫的是同一個 `ToolsSection`）。
     /// 收合模式只剩兩列、角色模式待機只有角色圖片，都放不下。
     /// 抽成 static 純函式的理由同 `showsProjectTicker`
     static func showsSchedules(mode: DisplayMode, expanded: Bool, enabled: Bool) -> Bool {
@@ -101,9 +101,26 @@ struct PanelRootView: View {
         return .loaded(items: visible, total: visible.count)
     }
 
-    private var visibleSchedulesState: SectionState<ScheduleItem>? {
-        Self.showsSchedules(mode: mode, expanded: isExpanded, enabled: settings.showSchedules)
-            ? Self.hidingSchedules(schedules.state, labels: settings.hiddenScheduleLabels) : nil
+    /// 沒有定時、點擊指令又和某個快速啟動相同的排程，只留啟動按鈕，不重複列出。
+    /// 上次失敗的照樣列出，按鈕上看不到錯誤
+    static func withoutLaunchers(_ state: SectionState<ScheduleItem>, launchers: [QuickLaunchItem],
+                                 commands: [String: [String]]) -> SectionState<ScheduleItem> {
+        guard case .loaded(let items, _) = state, !launchers.isEmpty else { return state }
+        let launchable = Set(launchers.map(\.command))
+        let kept = items.filter { item in
+            guard item.trigger == .none, let command = commands[item.id], launchable.contains(command) else {
+                return true
+            }
+            if case .idle(let exit?) = item.run { return exit != 0 }
+            return false
+        }
+        return .loaded(items: kept, total: kept.count)
+    }
+
+    private func visibleSchedulesState(launchers: [QuickLaunchItem]) -> SectionState<ScheduleItem>? {
+        guard Self.showsSchedules(mode: mode, expanded: isExpanded, enabled: settings.showSchedules) else { return nil }
+        return Self.withoutLaunchers(Self.hidingSchedules(schedules.state, labels: settings.hiddenScheduleLabels),
+                                     launchers: launchers, commands: settings.scheduleOpenCommands)
     }
 
     /// 點排程列：有設定指令就跑指令（例如台股儀表板），否則開 log。
@@ -152,7 +169,8 @@ struct PanelRootView: View {
 
     private var widget: some View {
         let character = mode == .character
-        let visibleSchedules = visibleSchedulesState
+        let launchers = mode == .collapsed ? [] : settings.quickLaunchItems
+        let visibleSchedules = visibleSchedulesState(launchers: launchers)
         return WidgetView(eventsState: store.eventsState,
                    tomorrowEvents: mode == .collapsed ? [] : store.tomorrowEvents,
                    remindersState: store.remindersState,
@@ -168,6 +186,8 @@ struct PanelRootView: View {
                    schedulesState: visibleSchedules,
                    onOpenSchedule: { openSchedule($0) },
                    actionableScheduleIDs: actionableIDs(in: visibleSchedules),
+                   quickLaunchItems: launchers,
+                   onLaunch: { ScheduleCommandLauncher.run($0.command) },
                    showsCharacter: character,
                    onCollapseToCharacter: onToggleExpanded,
                    showsCollapseButton: !character,

@@ -35,12 +35,15 @@ struct WidgetView: View {
     /// App 依螢幕可用高度傳入；nil ＝ 不捲動、照內容長高——snapshot 走這條，
     /// `ImageRenderer` 畫 `ScrollView` 只會畫出可視範圍
     var maxContentHeight: CGFloat?
-    /// 提醒區與專案區之間的排程區（使用者 2026-10-12 要求）。
+    /// 提醒區與專案區之間的工具區：排程（使用者 2026-10-12 要求）。
     /// 規則同 `projectsState`：完整模式與角色模式展開後共用，其他情況傳 nil
     var schedulesState: SectionState<ScheduleItem>?
     var onOpenSchedule: (ScheduleItem) -> Void = { _ in }
-    /// 有設定點擊指令的排程 Label，見 `SchedulesSection.actionableIDs`
+    /// 有設定點擊指令的排程 Label，見 `ToolsSection.actionableIDs`
     var actionableScheduleIDs: Set<String> = []
+    /// 工具區下半部的快速啟動按鈕（使用者 2026-12-28 要求）
+    var quickLaunchItems: [QuickLaunchItem] = []
+    var onLaunch: (QuickLaunchItem) -> Void = { _ in }
     /// 角色模式展開時，標題列最左邊放一張 24pt 的角色圖片，點它收回（§4.5）
     var showsCharacter = false
     var onCollapseToCharacter: () -> Void = {}
@@ -52,7 +55,7 @@ struct WidgetView: View {
     /// 使用者收起的區塊。存在設定裡，切換模式與重開 App 都記得
     var collapsedSections: Set<CardSection> = []
     var onSetExpanded: (CardSection, Bool) -> Void = { _, _ in }
-    /// 排程與專案移到右欄，減少捲動。右欄沒有內容時維持單欄
+    /// 工具與專案移到右欄，減少捲動。右欄沒有內容時維持單欄
     var prefersTwoColumns = false
     var onOpenProject: (ProjectItem) -> Void = { _ in }
     /// 所有互動都用注入的方式傳進來，View 層完全不認識 AgendaStore。
@@ -167,22 +170,23 @@ struct WidgetView: View {
 
     @ViewBuilder
     private var extraSections: some View {
-        if let schedulesState {
-            schedulesSection(schedulesState)
-        }
+        if hasTools { toolsSection }
         if let projectsState {
             projectsSection(projectsState, showsStatusNotes: showsCharacter)
         }
     }
 
     private var isTwoColumn: Bool {
-        prefersTwoColumns && !isCollapsed && (Self.hasItems(schedulesState) || Self.hasItems(projectsState))
+        prefersTwoColumns && !isCollapsed && (hasTools || Self.hasItems(projectsState))
     }
 
     private static func hasItems<Item>(_ state: SectionState<Item>?) -> Bool {
         guard case .loaded(let items, _) = state else { return false }
         return !items.isEmpty
     }
+
+    /// 排程還在讀或讀不到時，快速啟動照常可用
+    private var hasTools: Bool { Self.hasItems(schedulesState) || !quickLaunchItems.isEmpty }
 
     private func expansion(_ section: CardSection) -> Binding<Bool> {
         Binding(get: { !collapsedSections.contains(section) }, set: { onSetExpanded(section, $0) })
@@ -193,17 +197,20 @@ struct WidgetView: View {
         ProjectsSection(state: state, isExpanded: expansion(.projects),
                         now: now,
                         showsStatusNotes: showsStatusNotes,
-                        showsDivider: !isTwoColumn || Self.hasItems(schedulesState),
+                        showsDivider: !isTwoColumn || hasTools,
                         onOpen: onOpenProject,
                         onOpenReview: onOpenReview)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func schedulesSection(_ state: SectionState<ScheduleItem>) -> some View {
-        SchedulesSection(state: state, isExpanded: expansion(.schedules), now: now,
-                         actionableIDs: actionableScheduleIDs,
-                         showsDivider: !isTwoColumn,
-                         onOpen: onOpenSchedule)
+    private var toolsSection: some View {
+        var schedules: [ScheduleItem] = []
+        if case .loaded(let items, _) = schedulesState { schedules = items }
+        return ToolsSection(schedules: schedules, launchers: quickLaunchItems,
+                            isExpanded: expansion(.schedules), now: now,
+                            actionableIDs: actionableScheduleIDs,
+                            showsDivider: !isTwoColumn,
+                            onOpen: onOpenSchedule, onLaunch: onLaunch)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 

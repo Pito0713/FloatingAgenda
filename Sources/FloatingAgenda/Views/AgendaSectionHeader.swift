@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// raw value 會存進設定（`AppSettings.collapsedSections`），不要改名
+/// raw value 會存進設定（`AppSettings.collapsedSections`），不要改名。
+/// `schedules` 是卡片上的「工具」區（排程 ＋ 快速啟動）
 enum CardSection: String, CaseIterable {
     case events, reminders, schedules, projects
 
@@ -8,7 +9,7 @@ enum CardSection: String, CaseIterable {
         switch self {
         case .events: "calendar"
         case .reminders: "checklist"
-        case .schedules: "clock.arrow.circlepath"
+        case .schedules: "wrench.and.screwdriver"
         case .projects: "folder"
         }
     }

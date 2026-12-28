@@ -149,7 +149,7 @@ enum DevSnapshot {
             guard writePNG(tomorrowImage, scale: 2, to: tomorrowPath) else { return 1 }
             print("✅ \(tomorrowPath)  \(tomorrowImage.width)×\(tomorrowImage.height)px")
 
-            // 完整卡片 ＋ 排程區（使用者 2026-10-12 要求）。
+            // 完整卡片 ＋ 工具區：排程（使用者 2026-10-12 要求）與快速啟動（2026-12-28）。
             // 另外輸出一張，理由同上面的專案輪播：主圖要逐位元組不變
             let schedules = WidgetView(eventsState: .loaded(items: events, total: events.count),
                                        remindersState: .loaded(items: reminders,
@@ -159,7 +159,8 @@ enum DevSnapshot {
                                        schedulesState: .loaded(items: MockData.schedules(),
                                                                total: MockData.schedules().count),
                                        // 讓一列畫出「有點擊指令」的箭頭；snapshot 不執行任何指令
-                                       actionableScheduleIDs: ["local.stock-tracker.update"])
+                                       actionableScheduleIDs: ["local.stock-tracker.update"],
+                                       quickLaunchItems: MockData.quickLaunchItems())
                 .frame(width: PanelMetrics.width)
                 .fixedSize(horizontal: false, vertical: true)
                 .environment(\.colorScheme, item.scheme)
@@ -225,7 +226,7 @@ enum DevSnapshot {
             guard writePNG(expandedImage, scale: 2, to: expandedPath) else { return 1 }
             print("✅ \(expandedPath)  \(expandedImage.width)×\(expandedImage.height)px")
 
-            // 寬版雙欄：排程與專案在右欄
+            // 寬版雙欄：工具與專案在右欄
             let twoColumn = WidgetView(
                 eventsState: .loaded(items: events, total: events.count),
                 remindersState: .loaded(items: reminders, total: reminders.count),
@@ -233,6 +234,7 @@ enum DevSnapshot {
                 now: MockData.referenceDate(),
                 projectsState: .loaded(items: mockProjects, total: mockProjects.count),
                 schedulesState: .loaded(items: MockData.schedules(), total: MockData.schedules().count),
+                quickLaunchItems: MockData.quickLaunchItems(),
                 prefersTwoColumns: true)
                 .fixedSize()
                 .environment(\.colorScheme, item.scheme)

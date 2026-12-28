@@ -148,7 +148,7 @@ struct SettingsView: View {
             Section {
                 Toggle("顯示排程", isOn: panelToggle(\.showSchedules))
             } footer: {
-                Text("完整模式與角色展開時會顯示勾選的排程。點右側檔名可變更執行動作。")
+                Text("完整模式與角色展開時，卡片的「工具」區會顯示勾選的排程。點右側檔名可變更執行動作。")
             }
             scheduleActions
         case .launch:
@@ -158,7 +158,7 @@ struct SettingsView: View {
                                    onAdd: { settings.quickLaunchItems.append($0) },
                                    onRemove: { settings.quickLaunchItems.remove(at: $0) })
             } footer: {
-                Text("加入檔案後，即可從選單列的「快速啟動」執行。移除捷徑會保留原始檔案。")
+                Text("加入檔案後，會出現在卡片的「工具」區和選單列的「快速啟動」，點一下就執行。移除捷徑會保留原始檔案。")
             }
         }
     }
@@ -206,7 +206,7 @@ struct SettingsView: View {
             Section {
                 Toggle("寬版雙欄", isOn: panelToggle(\.twoColumnCard))
             } footer: {
-                Text("排程與專案移到右欄，減少捲動。沒有排程和專案時維持單欄。")
+                Text("工具與專案移到右欄，減少捲動。兩者都沒有時維持單欄。")
             }
             Section("配色") {
                 HStack {
